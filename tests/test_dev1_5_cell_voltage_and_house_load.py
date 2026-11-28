@@ -73,6 +73,7 @@ from custom_components.battery_smartflow_ai.coordinator import (
     _group_power_display,
     _native_battery_power_totals,
     _native_battery_power_partial_totals,
+    _ledger_battery_power,
 )
 from custom_components.battery_smartflow_ai.group_feedback import GroupFeedback
 
@@ -697,3 +698,12 @@ def test_partial_totals_need_two_systems_and_one_reading() -> None:
     assert _native_battery_power_partial_totals(
         (_device_state(None, None), _device_state(None, None))
     ) is None
+
+
+def test_energy_ledger_counts_all_systems_of_a_group() -> None:
+    # Hyper selected but idle/unreadable, SF800 delivers 230 W.
+    assert _ledger_battery_power("native_multi_system_partial", 0, 230, 0, 0) == (0.0, 230.0)
+    assert _ledger_battery_power("native_multi_system", 40, 500, 0, 300) == (40.0, 500.0)
+    # Single system: the selected device stays the source.
+    assert _ledger_battery_power("native", 0, 999, 10, 120) == (10.0, 120.0)
+    assert _ledger_battery_power(None, None, None, None, None) == (0.0, 0.0)

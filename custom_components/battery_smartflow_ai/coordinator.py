@@ -577,6 +577,16 @@ def _native_battery_power_totals(states) -> tuple[float, float] | None:
     return charge_total, discharge_total
 
 
+def _ledger_battery_power(
+    source, group_charge_w, group_discharge_w, selected_charge_w, selected_discharge_w,
+) -> tuple[float, float]:
+    """Battery charge/discharge power the energy ledger should count."""
+
+    if str(source or "").startswith("native_multi_system"):
+        return float(group_charge_w or 0.0), float(group_discharge_w or 0.0)
+    return float(selected_charge_w or 0.0), float(selected_discharge_w or 0.0)
+
+
 def _native_battery_power_partial_totals(states) -> tuple[float, float] | None:
     """Sum the readable charge/discharge power of every fresh main system.
 
@@ -9108,6 +9118,15 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else stored_commit_price
             )
 
+            # With several main systems the energy ledger must count every
+            # system, like the house load does. The selected system alone
+            # misses whatever the other systems charge or deliver.
+            ledger_charge_w, ledger_discharge_w = _ledger_battery_power(
+                house_load_battery_power_source,
+                house_load_battery_charge_w, house_load_battery_discharge_w,
+                battery_charge_w, battery_discharge_w,
+            )
+
             current_charge_pricing = classify_charge_pricing(
                 grid_import_w=float(grid_import or 0.0),
                 grid_export_w=float(grid_export or 0.0),
@@ -9115,7 +9134,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 decision_ac_mode=str(decision.ac_mode),
                 price_now=pricing_price_now,
                 feed_in_tariff=float(feed_in_tariff),
-                battery_charge_w=float(battery_charge_w),
+                battery_charge_w=ledger_charge_w,
                 decision_reason=charge_pricing_reason,
                 native_pv_w=float(native_pv_w),
                 native_pv_valid=bool(
@@ -9129,7 +9148,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the pricing attribution when actual battery charge is measured.
             measured_charge_pricing = (
                 current_charge_pricing
-                if float(battery_charge_w) > 30.0
+                if ledger_charge_w > 30.0
                 else None
             )
 
@@ -9138,12 +9157,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Each physical direction is represented once: total grid export
             # remains an export flow, while its battery-attributable subset is
             # tracked separately for later benefit calculations.
-            battery_to_grid_w = min(
-                float(battery_discharge_w), float(grid_export)
-            )
-            battery_to_home_w = max(
-                0.0, float(battery_discharge_w) - battery_to_grid_w
-            )
+            battery_to_grid_w = min(ledger_discharge_w, float(grid_export))
+            battery_to_home_w = max(0.0, ledger_discharge_w - battery_to_grid_w)
             native_ac_output = (
                 native_state.ac_output_power_w
                 if native_state is not None
