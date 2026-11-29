@@ -2019,6 +2019,8 @@ class NativeZendureRuntime:
                 self._consume_local_messages()
                 loop = asyncio.get_running_loop()
                 await self._async_poll_zensdk(now_monotonic=loop.time())
+                if self._transport is not None:
+                    await self._transport.async_refresh_quiet_devices()
                 self._refresh_snapshots()
                 await self._advance_local_handover()
                 self._notify()

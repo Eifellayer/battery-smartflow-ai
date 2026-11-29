@@ -342,6 +342,35 @@ class CloudMqttTransportTests(unittest.IsolatedAsyncioTestCase):
             {"socLevel", "solarInputPower", "hyperTmp"},
         )
 
+    async def test_quiet_devices_are_asked_for_a_full_report(self):
+        from datetime import timedelta
+
+        transport = ZendureCloudMqttTransport(self.data, session_factory=self.factory, clock=lambda: self.now)
+        await transport.async_start()
+        session = self.sessions[0]
+        initial = len(session.state_requests)
+        session.emit("/product-a/main-1/properties/report", json.dumps({"properties": {"socLevel": 16}}).encode())
+        session.emit("/product-b/main-2/properties/report", json.dumps({"properties": {"socLevel": 5}}).encode())
+        await asyncio.sleep(0)
+
+        # Both devices reported recently: nothing to ask for.
+        self.assertEqual(await transport.async_refresh_quiet_devices(), 0)
+
+        # main-1 stays silent for 10 minutes, main-2 keeps reporting.
+        self.now += timedelta(minutes=10)
+        session.emit("/product-b/main-2/properties/report", json.dumps({"properties": {"socLevel": 5}}).encode())
+        await asyncio.sleep(0)
+        self.assertEqual(await transport.async_refresh_quiet_devices(), 1)
+        self.assertEqual(session.state_requests[-1][:2], ("product-a", "main-1"))
+
+        # No repeat request within the minimum interval.
+        self.now += timedelta(minutes=2)
+        self.assertEqual(await transport.async_refresh_quiet_devices(), 0)
+        self.assertEqual(len(session.state_requests), initial + 1)
+
+        await transport.async_stop()
+        self.assertEqual(await transport.async_refresh_quiet_devices(), 0)
+
     async def test_diagnostic_trace_records_safe_topic_and_property_metadata(self):
         transport = ZendureCloudMqttTransport(
             self.data,
@@ -495,6 +524,8 @@ class CloudMqttTransportTests(unittest.IsolatedAsyncioTestCase):
             public,
             {
                 "async_execute_authorized",
+                # Read-only: sends only the allow-listed getAll state request.
+                "async_refresh_quiet_devices",
                 "async_start",
                 "async_stop",
             },

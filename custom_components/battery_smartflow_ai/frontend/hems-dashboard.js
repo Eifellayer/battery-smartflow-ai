@@ -523,7 +523,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
       .toLowerCase()
       .split(/[-_]/)[0];
     const safeLanguage = /^[a-z]{2,3}$/.test(language) ? language : "en";
-    const version = this._panel?.config?.dashboard_version || "1.0.78";
+    const version = this._panel?.config?.dashboard_version || "1.0.79";
     const url = `/battery_smartflow_ai/translations/${safeLanguage}.json?v=${encodeURIComponent(version)}`;
     if (url === this._portalTranslationUrl) return;
     this._portalTranslationUrl = url;
@@ -1136,7 +1136,14 @@ class BatterySmartFlowDashboard extends HTMLElement {
 
   _topologyStatus(value) {
     const status = String(value || "");
-    return status.replace(/^observation mode/i, this._t("observation_mode")) || this._t("unknown_status");
+    const german = String(this._hass?.locale?.language || "").toLowerCase().startsWith("de");
+    const hems = german
+      ? { stale: "Zendure-HEMS-Status veraltet", invalid: "Zendure-HEMS-Status ungültig", unknown: "Zendure-HEMS-Status unbekannt" }
+      : null;
+    const localized = hems
+      ? status.replace(/zendure hems status (stale|invalid|unknown)/i, (_match, state) => hems[state.toLowerCase()])
+      : status;
+    return localized.replace(/^observation mode/i, this._t("observation_mode")) || this._t("unknown_status");
   }
 
   _topologySetupStatus(value) {
@@ -3353,9 +3360,12 @@ class BatterySmartFlowDashboard extends HTMLElement {
       // Map nodes: one large value plus a short status line, so all four
       // circles read the same way at a glance.
       const nodeValue = (watts, present = true) => present && watts !== null ? amount(watts) : "–";
+      // At 0 W the value already says "nothing flows"; skip the extra words.
       const nodeStatus = (watts, kind, extra = "") => [
         extra,
-        watts === null ? this._t("flow_unavailable") : direction(watts, kind),
+        watts === null
+          ? this._t("flow_unavailable")
+          : Math.abs(watts) < 1 ? "" : direction(watts, kind),
       ].filter(Boolean).join(" · ");
       const mapPvWatts = pvLane ? pvWatts : null;
       const map = `<div class="live-flow-map" data-render-key="flow-map"><svg class="flow-wires" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true">${wires}</svg>${this._liveFlowNode("node_pv", nodeStatus(mapPvWatts, "pv"), "pv", "flow-node-pv", nodeValue(mapPvWatts))}${this._liveFlowNode("node_grid", nodeStatus(gridWatts, "grid"), "grid", "flow-node-grid", nodeValue(gridWatts))}${this._liveFlowNode("node_battery", nodeStatus(batteryWatts, "battery", socText ? `${socText} SoC` : ""), "battery", "flow-node-battery", nodeValue(batteryWatts))}${this._liveFlowNode("node_home", houseLane ? nodeStatus(houseWatts, "house") : this._t("flow_unavailable"), "house", "flow-node-house", nodeValue(houseWatts, Boolean(houseLane)))}</div>`;

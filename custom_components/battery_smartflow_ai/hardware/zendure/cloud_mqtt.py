@@ -201,6 +201,7 @@ class ZendureCloudMqttTransport:
         self._session_number = 0
         self._request_message_id = 0
         self._last_message_at: datetime | None = None
+        self._last_refresh_request_at: dict[str, datetime] = {}
         self._last_connection_phase = "not_started"
         self._last_connection_diagnostics: dict[
             str, str | bool | int | None
@@ -566,6 +567,59 @@ class ZendureCloudMqttTransport:
             "Zendure Cloud MQTT connected; subscribed to %d state topics",
             len(self._subscribed_topics),
         )
+
+    async def async_refresh_quiet_devices(
+        self,
+        *,
+        quiet_after_seconds: float = 300.0,
+        min_interval_seconds: float = 300.0,
+    ) -> int:
+        """Ask silent devices for a full state report.
+
+        Cloud devices publish only changed properties. An idle device with
+        steady values can stay silent for a long time, so its last reading
+        looks stale although it is still current. A read-only ``getAll``
+        request (the same one sent after connecting) refreshes it.
+        """
+
+        session = self._session
+        if self._state is not ConnectionState.CONNECTED or session is None:
+            return 0
+        now = self._clock()
+        sent = 0
+        for device_id, candidate_id, product_id in self._routes:
+            if product_id is None:
+                continue
+            state = self._devices.get(candidate_id)
+            last_message = state.last_message_at if state is not None else None
+            if (
+                last_message is not None
+                and (now - last_message).total_seconds() < quiet_after_seconds
+            ):
+                continue
+            last_request = self._last_refresh_request_at.get(candidate_id)
+            if (
+                last_request is not None
+                and (now - last_request).total_seconds() < min_interval_seconds
+            ):
+                continue
+            self._last_refresh_request_at[candidate_id] = now
+            self._request_message_id += 1
+            try:
+                await asyncio.to_thread(
+                    session.request_all,
+                    product_id,
+                    device_id,
+                    self._request_message_id,
+                    int(now.timestamp()),
+                )
+            except CloudMqttError as error:
+                _LOGGER.debug(
+                    "Zendure Cloud MQTT state refresh failed: %s", error.reason
+                )
+                continue
+            sent += 1
+        return sent
 
     def _on_disconnect(self, reason: str | None) -> None:
         self._threadsafe(self._handle_disconnect, reason)
