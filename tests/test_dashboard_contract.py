@@ -197,7 +197,9 @@ class DashboardContractTests(unittest.TestCase):
         live_flow = frontend.split("  _liveEnergyFlow(entities) {", 1)[1].split(
             "\n  _overviewMetrics(entities) {", 1
         )[0]
-        self.assertIn('this._liveFlowNode("node_home", houseDetail, "house", "flow-node-house")', live_flow)
+        self.assertIn('this._liveFlowNode("node_home", houseLane ? nodeStatus(houseWatts, "house") : this._t("flow_unavailable"), "house", "flow-node-house", nodeValue(houseWatts, Boolean(houseLane)))', live_flow)
+        # Every map node shows one large value and a short status line.
+        self.assertIn('<b class="flow-node-value">', frontend)
         self.assertNotIn('this._liveFlowNode("node_bus"', live_flow)
         self.assertNotIn('wire("house"', live_flow)
         self.assertIn("The central home circle represents the shared home connection", frontend)
