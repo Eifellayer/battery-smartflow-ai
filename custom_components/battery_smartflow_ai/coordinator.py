@@ -185,6 +185,11 @@ from .learned_planning import (
     evaluate_readiness,
     learned_typical_charge_power_w,
 )
+from .recorder_load_import import (
+    build_learned_slots_from_five_minute_statistics,
+    merge_missing_learned_slots,
+    validate_house_load_source,
+)
 from .grid_history import GridHistory, build_grid_history_config
 from .grid_sensor_grace import GridSensorGapGrace
 from .soc_sensor_grace import (
@@ -5770,6 +5775,83 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         samples.sort(key=lambda s: s.start)
         return samples
+
+    async def async_import_recorder_load_history(
+        self,
+        *,
+        entity_id: str,
+        days: int = 7,
+    ) -> dict[str, object]:
+        """Fill missing learned-load slots from complete Recorder statistics.
+
+        The importer accepts only five-minute mean power statistics from an
+        explicitly confirmed house-load sensor.  It never reads a grid-import
+        sensor, interpolates a gap, or overwrites a slot learned live.
+        """
+
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        source = self.hass.states.get(entity_id)
+        if source is None:
+            raise ValueError(f"house-load source not found: {entity_id}")
+
+        watts_per_unit = validate_house_load_source(
+            entity_id=entity_id,
+            device_class=source.attributes.get("device_class"),
+            state_class=source.attributes.get("state_class"),
+            unit=source.attributes.get("unit_of_measurement"),
+        )
+
+        days = int(days)
+        if days < 7 or days > 10:
+            raise ValueError("days must be between 7 and 10")
+
+        now_utc = dt_util.as_utc(self._clock.utc_now())
+        end = now_utc.replace(
+            minute=(now_utc.minute // 15) * 15,
+            second=0,
+            microsecond=0,
+        )
+        start = end - timedelta(days=days)
+        recorder = get_instance(self.hass)
+        statistics = await recorder.async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start,
+            end,
+            {entity_id},
+            "5minute",
+            None,
+            {"mean"},
+        )
+        imported = build_learned_slots_from_five_minute_statistics(
+            statistics.get(entity_id, ()),
+            start=start,
+            end=end,
+            watts_per_unit=watts_per_unit,
+        )
+
+        existing = self._persist.get("learned_load_slots", {})
+        if not isinstance(existing, dict):
+            existing = {}
+        merged, added = merge_missing_learned_slots(existing, imported)
+        self._persist["learned_load_slots"] = merged
+        self._persist["learned_load_last_ts"] = end.isoformat()
+        await self._save()
+        await self.async_request_refresh()
+
+        return {
+            "source_entity_id": entity_id,
+            "period_start": start.isoformat(),
+            "period_end": end.isoformat(),
+            "recorder_intervals": days * 24 * 12,
+            "imported_slots": len(imported),
+            "added_slots": added,
+            "preserved_live_slots": len(imported) - added,
+        }
         
     def _cleanup_learned_charge_power_samples(self, now: datetime) -> None:
         """Keep only recent, technically unthrottled charge-power samples."""

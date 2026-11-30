@@ -27,7 +27,7 @@ from .device_profiles import remove_deprecated_profile_overrides
 try:
     import homeassistant.helpers.config_validation as cv
     from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant, ServiceCall
+    from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 except ModuleNotFoundError as err:
     if err.name is None or not err.name.startswith("homeassistant"):
         raise
@@ -54,6 +54,7 @@ SERVICE_START_REGULATION_TRAINING = "start_regulation_training"
 SERVICE_STOP_REGULATION_TRAINING = "stop_regulation_training"
 SERVICE_APPLY_REGULATION_TRAINING_CANDIDATE = "apply_regulation_training_candidate"
 SERVICE_RESET_REGULATION_TRAINING_CANDIDATE = "reset_regulation_training_candidate"
+SERVICE_IMPORT_RECORDER_LOAD_HISTORY = "import_recorder_load_history"
 
 
 class _DisabledNativeRuntime:
@@ -128,6 +129,30 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             SERVICE_STOP_DEBUG_RECORDING,
             async_stop_debug_recording,
             schema=vol.Schema({vol.Optional("entry_id"): str}),
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_IMPORT_RECORDER_LOAD_HISTORY):
+        async def async_import_recorder_load_history(call: ServiceCall):
+            coordinator = _coordinator_for_call(hass, call)
+            return await coordinator.async_import_recorder_load_history(
+                entity_id=str(call.data["entity_id"]),
+                days=int(call.data.get("days", 7)),
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_IMPORT_RECORDER_LOAD_HISTORY,
+            async_import_recorder_load_history,
+            schema=vol.Schema(
+                {
+                    vol.Optional("entry_id"): str,
+                    vol.Required("entity_id"): cv.entity_id,
+                    vol.Required("confirm_complete_house_load"): vol.In({True}),
+                    vol.Optional("days", default=7): vol.All(
+                        vol.Coerce(int), vol.Range(min=7, max=10)
+                    ),
+                }
+            ),
+            supports_response=SupportsResponse.OPTIONAL,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_VERIFY_NATIVE_WRITE):
         async def async_verify_native_write(call: ServiceCall) -> None:

@@ -572,6 +572,16 @@
           "description": "Select the Battery SmartFlow AI configuration when multiple instances are loaded."
         }
       }
+    },
+    "import_recorder_load_history": {
+      "name": "Import Recorder house-load history",
+      "description": "Fill missing learned-planning slots from complete five-minute Recorder statistics without interpolation or overwriting live learning.",
+      "fields": {
+        "entry_id": {"name": "Configuration", "description": "Select the Battery SmartFlow AI configuration when multiple instances are loaded."},
+        "entity_id": {"name": "House-load sensor", "description": "A complete measured house-load power sensor; grid import is not a substitute."},
+        "confirm_complete_house_load": {"name": "Confirm complete house load", "description": "Confirm that the selected sensor measures the complete house load and is not grid import."},
+        "days": {"name": "Days", "description": "Import 7 to 10 complete recent Recorder days."}
+      }
     }
   },
   "selector": {

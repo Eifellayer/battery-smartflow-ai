@@ -1,7 +1,7 @@
 {
   "domain": "battery_smartflow_ai",
   "name": "Battery SmartFlow AI",
-  "after_dependencies": ["energy"],
+  "after_dependencies": ["energy", "recorder"],
   "codeowners": ["@PalmManiac"],
   "config_flow": true,
   "dependencies": ["bluetooth", "frontend", "http", "panel_custom"],

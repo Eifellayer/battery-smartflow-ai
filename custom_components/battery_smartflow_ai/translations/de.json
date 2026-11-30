@@ -632,6 +632,16 @@
       "fields": {
         "entry_id": {"name": "Konfiguration", "description": "Bei mehreren Instanzen die passende Battery-SmartFlow-AI-Konfiguration auswaehlen."}
       }
+    },
+    "import_recorder_load_history": {
+      "name": "Hauslastverlauf aus Recorder übernehmen",
+      "description": "Fehlende Lernplanungs-Slots aus vollständigen Fünf-Minuten-Statistiken übernehmen, ohne Lücken zu schätzen oder live gelernte Werte zu überschreiben.",
+      "fields": {
+        "entry_id": {"name": "Konfiguration", "description": "Bei mehreren Instanzen die passende Battery-SmartFlow-AI-Konfiguration auswählen."},
+        "entity_id": {"name": "Hauslastsensor", "description": "Ein vollständig gemessener Hauslast-Leistungssensor; Netzbezug ist kein Ersatz."},
+        "confirm_complete_house_load": {"name": "Vollständige Hauslast bestätigen", "description": "Bestätigt, dass der Sensor die vollständige Hauslast misst und kein Netzbezugssensor ist."},
+        "days": {"name": "Tage", "description": "Sieben bis zehn vollständige jüngste Recorder-Tage übernehmen."}
+      }
     }
   },
   "selector": {
