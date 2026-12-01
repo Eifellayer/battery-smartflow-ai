@@ -269,3 +269,67 @@ def test_live_slot_bonus_never_buys_and_discharges_at_once():
 
 def replace_price(slot, price):
     return EconomicSlot(slot.start, slot.end, price, slot.net_load_kwh)
+
+
+def test_slot_ending_within_seconds_hands_over_to_the_next_live_slot():
+    # Eifellayer: seconds before a tariff boundary the following slot must
+    # already be planned as the live slot (measured load, live-slot
+    # preference). Otherwise the plan held the battery back for ~10 s.
+    start = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    now = start + timedelta(minutes=15) - timedelta(seconds=9)
+    prices = [0.50, 0.55] + [0.57] * 40
+    points = tuple(
+        MarketPricePoint(start + timedelta(minutes=15 * i), start + timedelta(minutes=15 * (i + 1)), price)
+        for i, price in enumerate(prices)
+    )
+    market = MarketPrice(
+        MarketPriceDirection.IMPORT, 0.50, "EUR", "€/kWh", now, "test",
+        MarketPriceValidity.VALID, True, False, MarketPriceForecast(points),
+    )
+    slots = economic_slots(
+        now, market, load_model=None, forecast_base_load_w=300,
+        current_net_load_w=700, solar_intervals=(),
+    )
+    assert slots[0].start == now
+    assert slots[0].end == start + timedelta(minutes=30)
+    assert slots[0].price == pytest.approx(0.55)
+    assert slots[0].net_load_kwh == pytest.approx(0.7 * (15 * 60 + 9) / 3600)
+    assert slots[1].price == pytest.approx(0.57)
+
+    batteries = [
+        EconomicBattery("Hyper", 1.92, 0.3, 1200, 1200, 0.79, 27, False),
+        EconomicBattery("800", 1.92, 0.3, 1000, 800, 0.87, 20, False),
+    ]
+    result = plan_split_economic_dispatch(
+        slots, batteries, max_input_w=2200, max_output_w=2000, export_price=0.0,
+    )
+    # 2 ct/kWh later is below the 3 ct threshold: the live slot is covered.
+    assert result.dispatch[0].discharge_kwh == pytest.approx(slots[0].net_load_kwh)
+
+
+def test_slot_with_enough_time_left_stays_the_live_slot():
+    start = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    now = start + timedelta(minutes=15) - timedelta(seconds=11)
+    points = tuple(
+        MarketPricePoint(start + timedelta(minutes=15 * i), start + timedelta(minutes=15 * (i + 1)), 0.5)
+        for i in range(40)
+    )
+    market = MarketPrice(
+        MarketPriceDirection.IMPORT, 0.48, "EUR", "€/kWh", now, "test",
+        MarketPriceValidity.VALID, True, False, MarketPriceForecast(points),
+    )
+    slots = economic_slots(
+        now, market, load_model=None, forecast_base_load_w=300,
+        current_net_load_w=700, solar_intervals=(),
+    )
+    assert slots[0].end == start + timedelta(minutes=15)
+    assert slots[0].price == pytest.approx(0.48)
+
+
+def test_group_planning_values_come_from_the_device_profiles():
+    from custom_components.battery_smartflow_ai.device_profiles import DEVICE_PROFILES
+
+    assert DEVICE_PROFILES["SF800Plus"]["AC_ROUND_TRIP_EFFICIENCY"] == 0.87
+    assert DEVICE_PROFILES["SF800Plus"]["SUMMER_PV_BUFFER_PCT"] == 10.0
+    assert DEVICE_PROFILES["Hyper 2000"]["AC_ROUND_TRIP_EFFICIENCY"] == 0.79
+    assert "GRID_CHARGE_SPREAD_PCT" not in DEVICE_PROFILES["SF2400AC"]

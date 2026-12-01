@@ -897,6 +897,24 @@ for _profile_key in ("SF2400AC+", "SF2400Pro"):
     }
 
 
+# Eifellayer: values the group grid-charge planner needs per model. They
+# used to be hard-coded against profile names in group_grid_charging.py.
+# AC round-trip efficiency (grid in -> grid out), default price spread for
+# planned grid charging and the extra room kept free for summer PV.
+_GROUP_PLANNING_DEFAULTS = {
+    "SF800Plus": {
+        "AC_ROUND_TRIP_EFFICIENCY": 0.87,
+        "GRID_CHARGE_SPREAD_PCT": 20.0,
+        "SUMMER_PV_BUFFER_PCT": 10.0,
+    },
+    "Hyper 2000": {
+        "AC_ROUND_TRIP_EFFICIENCY": 0.79,
+    },
+}
+for _profile_key, _values in _GROUP_PLANNING_DEFAULTS.items():
+    DEVICE_PROFILES[_profile_key] = {**DEVICE_PROFILES[_profile_key], **_values}
+
+
 # Canonical V4.7 view. ``DEVICE_PROFILES`` remains the stable V4.6 mapping
 # facade for config/options, diagnostics and third-party imports.
 DEVICE_PROFILE_MODELS: dict[str, DeviceProfile] = {

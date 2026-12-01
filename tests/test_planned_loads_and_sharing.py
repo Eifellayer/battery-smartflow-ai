@@ -202,3 +202,24 @@ def test_15_plain_reduction_without_another_member_rising_needs_no_barrier():
     targets = {"sf": -300.0, "hyper": -400.0}
     observed = {"sf": ("discharge", 800.0, NOW), "hyper": ("discharge", 400.0, NOW)}
     assert handover_barrier_devices(previous, targets, flows(observed), tolerance_w=50) == set()
+
+
+def test_new_consumer_average_is_not_stuck_at_its_first_reading():
+    # Eifellayer: a heater running at the first reading must not keep the
+    # planned average near 2 kW for most of a day.
+    average = update_average(None, now=NOW, power_w=2000.0)
+    for minute in range(10, 70, 10):
+        average = update_average(average, now=NOW + timedelta(minutes=minute), power_w=100.0)
+    assert average["w"] < 150.0
+    # After the first day the usual one-day exponential average applies.
+    average = update_average(average, now=NOW + timedelta(days=2), power_w=300.0)
+    assert "since" not in average
+
+
+def test_average_stays_stable_with_alternating_readings_in_warm_up():
+    average = update_average(None, now=NOW, power_w=0.0)
+    for step in range(1, 13):
+        average = update_average(
+            average, now=NOW + timedelta(minutes=10 * step), power_w=200.0 if step % 2 else 0.0,
+        )
+    assert 80.0 <= average["w"] <= 120.0

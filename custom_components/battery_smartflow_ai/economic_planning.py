@@ -31,6 +31,9 @@ def import_price_preview(now: datetime, market: MarketPrice) -> dict:
     }
 
 
+LIVE_SLOT_HANDOVER_SECONDS = 10.0
+
+
 def economic_slots(
     now: datetime,
     market: MarketPrice,
@@ -55,19 +58,35 @@ def economic_slots(
     horizon = now + timedelta(hours=24)
     cursor = now
     slots = []
+    # Eifellayer: a tariff slot that ends within seconds cannot carry a
+    # target of its own. The following slot then counts as the live one, so
+    # it gets the measured load and the live-slot preference of the planner
+    # instead of being planned like a future slot (which briefly stopped
+    # discharging at every boundary).
+    handover_end = None
     for point in sorted(market.forecast.points, key=lambda point: point.start):
         end = min(horizon, point.end.astimezone(timezone.utc))
         start = point.start.astimezone(timezone.utc)
         if end <= now:
             continue
-        if (slots and start != cursor) or start > cursor or end <= cursor:
+        if not slots and handover_end is None and start <= now and (
+            end - now
+        ).total_seconds() < LIVE_SLOT_HANDOVER_SECONDS and end < horizon:
+            if not math.isfinite(point.price):
+                break
+            handover_end = end
+            continue
+        if handover_end is not None and not slots:
+            if start != handover_end or end <= cursor:
+                break
+        elif (slots and start != cursor) or start > cursor or end <= cursor:
             break
         if not math.isfinite(point.price):
             break
         hours = (end - cursor).total_seconds() / 3600
         if not slots:
             net_kwh = current_net_load_w * hours / 1000
-            price = market.current_price
+            price = market.current_price if handover_end is None else point.price
         else:
             load_kwh = (
                 expected_consumption_until(load_model, cursor, end)

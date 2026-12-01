@@ -10,7 +10,26 @@ from .native_device_setup import native_device_profile_key
 
 MEMBER_GRID_CHARGE_SPREADS = "member_grid_charge_spreads"
 MAX_GRID_CHARGE_SPREAD_PCT = 100
+DEFAULT_AC_ROUND_TRIP_EFFICIENCY = 0.81
+# Kept for compatibility; the value now lives in the SF800Plus profile.
 SF800_PLUS_SUMMER_PV_BUFFER_PCT = 10.0
+
+
+def _profile_planning_values(profile_key):
+    """Return (default spread or None, efficiency, summer PV buffer) of a model."""
+
+    from .device_profiles import DEVICE_PROFILES
+
+    profile = DEVICE_PROFILES.get(profile_key) if profile_key else None
+    profile = profile if isinstance(profile, Mapping) else {}
+    spread = profile.get("GRID_CHARGE_SPREAD_PCT")
+    efficiency = profile.get("AC_ROUND_TRIP_EFFICIENCY", DEFAULT_AC_ROUND_TRIP_EFFICIENCY)
+    buffer_pct = profile.get("SUMMER_PV_BUFFER_PCT", 0.0)
+    return (
+        float(spread) if spread is not None else None,
+        float(efficiency),
+        float(buffer_pct),
+    )
 
 
 def member_grid_charge_policy(options, members, default_spread_pct):
@@ -20,23 +39,26 @@ def member_grid_charge_policy(options, members, default_spread_pct):
     saved = saved if isinstance(saved, Mapping) else {}
     setups = options.get(CONF_NATIVE_ZENDURE_DEVICE_SETUPS)
     profiles = {key: native_device_profile_key(setups, key) for key in members}
-    if "SF800Plus" not in profiles.values() and not saved.keys() & profiles.keys():
+    values = {key: _profile_planning_values(profile) for key, profile in profiles.items()}
+    # Per-device planning starts once a model brings its own spread or the
+    # user saved one; otherwise the classic single threshold applies.
+    if not any(item[0] is not None for item in values.values()) and not saved.keys() & profiles.keys():
         return {}
 
     policies = {}
-    for key, profile in profiles.items():
-        default = 20.0 if profile == "SF800Plus" else default_spread_pct
+    for key in profiles:
+        profile_spread, efficiency, summer_pv_buffer_pct = values[key]
+        default = profile_spread if profile_spread is not None else default_spread_pct
         try:
             spread = float(saved.get(key, default))
         except (TypeError, ValueError):
             spread = default
         if not math.isfinite(spread):
             spread = default
-        efficiency = {"SF800Plus": 0.87, "Hyper 2000": 0.79}.get(profile, 0.81)
         policies[key] = (
             min(MAX_GRID_CHARGE_SPREAD_PCT, max(0.0, spread)),
             efficiency,
-            SF800_PLUS_SUMMER_PV_BUFFER_PCT if profile == "SF800Plus" else 0.0,
+            summer_pv_buffer_pct,
         )
     return policies
 

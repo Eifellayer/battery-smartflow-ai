@@ -170,6 +170,7 @@ from .group_grid_charging import (
     eligible_grid_charge_members, member_grid_charge_policy, summer_grid_charge_budget_kwh,
 )
 from .group_handover import handover_barrier_devices
+from .group_surplus import surplus_redirect_targets
 from .planned_loads import (
     describe_intervals, parse_planned_loads, parse_power_w, planned_load_intervals, update_average,
 )
@@ -2078,6 +2079,34 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # cycle even when that member is already idle.
         previous = self._persist.get("group_control_last_targets", {})
         previous = previous if isinstance(previous, Mapping) else {}
+        # Eifellayer: PV surplus of a full member goes into a member with room
+        # before anything is exported (never while the plan buys from the grid).
+        if objective == GROUP_OBJECTIVE_NEAR_ZERO and target_w <= 0:
+            try:
+                member_states = runtime.fresh_device_state_map()
+            except Exception:  # noqa: BLE001 - surplus handling must never stop control
+                member_states = {}
+            redirect = surplus_redirect_targets(
+                {device_id: snapshot_by_id[device_id] for device_id in members},
+                member_states, previous,
+                grid_import_w=grid_import_w, grid_export_w=grid_export_w,
+            )
+            self._persist["group_surplus_redirect_active"] = redirect is not None
+            if redirect is not None:
+                for device_id, power_w in redirect.items():
+                    base = targets[device_id]
+                    targets[device_id] = replace(
+                        base,
+                        ac_mode="input" if power_w > 0 else "output",
+                        input_limit_w=max(0.0, power_w),
+                        output_limit_w=max(0.0, -power_w),
+                        should_write_mode=True,
+                        should_write_input=True,
+                        should_write_output=True,
+                        metadata={**base.metadata, "group_surplus_redirect": True},
+                    )
+        else:
+            self._persist["group_surplus_redirect_active"] = False
         for device_id, item in targets.items():
             old = previous.get(device_id)
             if isinstance(old, Mapping):
@@ -5043,7 +5072,13 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 }
 
                     if pending_handover is None:
-                        reductions = handover_barrier_devices(
+                        # Eifellayer: while PV surplus is moved between members,
+                        # one passes PV through and one charges on purpose.
+                        surplus_redirect = any(
+                            bool(getattr(item, "metadata", {}).get("group_surplus_redirect"))
+                            for item in group_plan[1].values()
+                        )
+                        reductions = set() if surplus_redirect else handover_barrier_devices(
                             previous, signed_targets, measured_flow,
                             tolerance_w=GROUP_HANDOVER_POWER_TOLERANCE_W,
                         )

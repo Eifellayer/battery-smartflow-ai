@@ -169,20 +169,42 @@ def parse_end_time(state: Any, now: datetime) -> datetime | None:
 def update_average(
     previous: Mapping[str, Any] | None, *, now: datetime, power_w: float,
 ) -> dict[str, Any]:
-    """Exponential average with a one-day time constant, persisted as ISO."""
+    """Exponential average with a one-day time constant, persisted as ISO.
 
+    Eifellayer: during its first day a new consumer uses the plain
+    time-weighted mean of everything seen so far. The exponential average
+    alone started at the very first reading, so a heater that happened to be
+    running at that moment stayed far too high for most of a day.
+    """
+
+    fresh = {"w": power_w, "at": now.isoformat(), "since": now.isoformat()}
     if not isinstance(previous, Mapping):
-        return {"w": power_w, "at": now.isoformat()}
+        return fresh
     try:
         last_w = float(previous["w"])
         last_at = datetime.fromisoformat(str(previous["at"]))
     except (KeyError, TypeError, ValueError):
-        return {"w": power_w, "at": now.isoformat()}
+        return fresh
     if not math.isfinite(last_w) or last_at.tzinfo is None:
-        return {"w": power_w, "at": now.isoformat()}
+        return fresh
     elapsed = (now - last_at).total_seconds()
     if elapsed <= 0:
-        return {"w": last_w, "at": last_at.isoformat()}
+        return dict(previous)
+    since = None
+    if previous.get("since"):
+        try:
+            since = datetime.fromisoformat(str(previous["since"]))
+        except (TypeError, ValueError):
+            since = None
+    if since is not None and since.tzinfo is not None:
+        observed = (now - since).total_seconds()
+        if 0 < observed < AVERAGE_TIME_CONSTANT_S:
+            weight = elapsed / observed
+            return {
+                "w": last_w + (power_w - last_w) * weight,
+                "at": now.isoformat(),
+                "since": since.isoformat(),
+            }
     weight = 1 - math.exp(-elapsed / AVERAGE_TIME_CONSTANT_S)
     return {"w": last_w + (power_w - last_w) * weight, "at": now.isoformat()}
 
