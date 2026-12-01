@@ -22,6 +22,7 @@ from typing import Any
 START_EXPORT_W = 80.0
 KEEP_MIN_W = 30.0
 FULL_MARGIN_PCT = 0.5
+PASSTHROUGH_GAIN = 0.5
 
 
 def _value(measured: Any) -> float | None:
@@ -97,3 +98,44 @@ def surplus_redirect_targets(
         targets[device_id] = -max(0.0, pv_w)
     targets[sink] = float(math.floor(charge_w))
     return targets
+
+
+def pv_passthrough_outputs(
+    snapshots: Mapping[str, Mapping[str, Any]],
+    states: Mapping[str, Any],
+    previous: Mapping[str, Any],
+    planned_outputs_w: Mapping[str, float],
+    *,
+    grid_import_w: float | None,
+    grid_export_w: float | None,
+) -> dict[str, float]:
+    """Let a member's own PV reach the house instead of its battery.
+
+    Eifellayer: the plan subtracts all PV from the house load and asks the
+    batteries only for the rest. A member with its own PV that got no output
+    target stored that PV in its battery while the house drew from the grid
+    (and paid the storage losses later). Each such member now outputs up to
+    its PV power, closed loop on the grid meter so nothing is exported.
+    Returns the raised output targets (W) only for members that change.
+    """
+
+    if grid_import_w is None or grid_export_w is None:
+        return {}
+    grid_import_w, grid_export_w = float(grid_import_w), float(grid_export_w)
+    if not (math.isfinite(grid_import_w) and math.isfinite(grid_export_w)):
+        return {}
+    raised: dict[str, float] = {}
+    for device_id, snapshot in snapshots.items():
+        pv_w = _value(getattr(states.get(device_id), "pv_power_w", None))
+        if pv_w is None or pv_w <= 0.0:
+            continue
+        max_out = float(snapshot.get("max_discharge_w") or 0.0)
+        planned = max(0.0, float(planned_outputs_w.get(device_id, 0.0)))
+        last_out = max(0.0, -_previous_power(previous, device_id))
+        # Half gain: the group controller corrects the same grid error, two
+        # full-gain loops on one meter would overshoot each other.
+        wanted = min(pv_w, max_out, max(0.0, last_out + PASSTHROUGH_GAIN * (grid_import_w - grid_export_w)))
+        target = float(math.floor(max(planned, wanted)))
+        if target > planned + 0.5:
+            raised[device_id] = target
+    return raised

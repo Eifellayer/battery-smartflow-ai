@@ -67,3 +67,49 @@ def test_missing_grid_reading_disables_the_rule():
     assert surplus_redirect_targets(
         _snapshots(), STATES, {}, grid_import_w=None, grid_export_w=160,
     ) is None
+
+
+from custom_components.battery_smartflow_ai.group_surplus import pv_passthrough_outputs
+
+
+def test_own_pv_goes_to_the_house_instead_of_the_battery():
+    # 01.12. 15:00: Hyper 360 W PV charged its own battery, house 475 W,
+    # 377 W from the grid, the 800 discharged 98 W.
+    snapshots = _snapshots(hyper_soc=83, sf_soc=100)
+    states = {"hyper": SimpleNamespace(pv_power_w=_measured(360)), "sf800": SimpleNamespace(pv_power_w=None)}
+    first = pv_passthrough_outputs(
+        snapshots, states, {"hyper": {"power_w": 0}}, {"sf800": 135, "hyper": 0},
+        grid_import_w=377, grid_export_w=0,
+    )
+    assert first == {"hyper": 188}
+    second = pv_passthrough_outputs(
+        snapshots, states, {"hyper": {"power_w": -188}}, {"sf800": 135, "hyper": 0},
+        grid_import_w=189, grid_export_w=0,
+    )
+    assert second == {"hyper": 282}
+    # Converges to the PV power, never more.
+    third = pv_passthrough_outputs(
+        snapshots, states, {"hyper": {"power_w": -340}}, {"sf800": 135, "hyper": 0},
+        grid_import_w=100, grid_export_w=0,
+    )
+    assert third == {"hyper": 360}
+
+
+def test_passthrough_backs_off_on_export_and_keeps_planned_output():
+    snapshots = _snapshots(hyper_soc=83, sf_soc=100)
+    states = {"hyper": SimpleNamespace(pv_power_w=_measured(360)), "sf800": SimpleNamespace(pv_power_w=None)}
+    # Exporting 80 W: lower the passthrough.
+    assert pv_passthrough_outputs(
+        snapshots, states, {"hyper": {"power_w": -360}}, {"hyper": 0},
+        grid_import_w=0, grid_export_w=80,
+    ) == {"hyper": 320}
+    # A planned battery output above the PV stays untouched.
+    assert pv_passthrough_outputs(
+        snapshots, states, {"hyper": {"power_w": -500}}, {"hyper": 500},
+        grid_import_w=50, grid_export_w=0,
+    ) == {}
+    # No PV, no change.
+    no_pv = {"hyper": SimpleNamespace(pv_power_w=_measured(0)), "sf800": SimpleNamespace(pv_power_w=None)}
+    assert pv_passthrough_outputs(
+        snapshots, no_pv, {}, {}, grid_import_w=300, grid_export_w=0,
+    ) == {}

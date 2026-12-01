@@ -170,7 +170,7 @@ from .group_grid_charging import (
     eligible_grid_charge_members, member_grid_charge_policy, summer_grid_charge_budget_kwh,
 )
 from .group_handover import handover_barrier_devices
-from .group_surplus import surplus_redirect_targets
+from .group_surplus import pv_passthrough_outputs, surplus_redirect_targets
 from .planned_loads import (
     describe_intervals, parse_planned_loads, parse_power_w, planned_load_intervals, update_average,
 )
@@ -2086,6 +2086,28 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 member_states = runtime.fresh_device_state_map()
             except Exception:  # noqa: BLE001 - surplus handling must never stop control
                 member_states = {}
+            # Own PV of a member reaches the house before its battery.
+            planned_outputs = {
+                device_id: float(item.output_limit_w or 0.0)
+                for device_id, item in targets.items()
+                if str(item.ac_mode) == "output" or float(item.output_limit_w or 0.0) > 0
+            }
+            for device_id, output_w in pv_passthrough_outputs(
+                {device_id: snapshot_by_id[device_id] for device_id in members},
+                member_states, previous, planned_outputs,
+                grid_import_w=grid_import_w, grid_export_w=grid_export_w,
+            ).items():
+                base = targets[device_id]
+                targets[device_id] = replace(
+                    base,
+                    ac_mode="output",
+                    input_limit_w=0.0,
+                    output_limit_w=output_w,
+                    should_write_mode=True,
+                    should_write_input=True,
+                    should_write_output=True,
+                    metadata={**base.metadata, "group_pv_passthrough": True},
+                )
             redirect = surplus_redirect_targets(
                 {device_id: snapshot_by_id[device_id] for device_id in members},
                 member_states, previous,
