@@ -233,6 +233,19 @@ class NativeSourceFusionTests(unittest.IsolatedAsyncioTestCase):
                 disconnected = self.fusion.snapshot(system_id, now=later).state
                 self.assertFalse(disconnected.hems_active.valid)
 
+    def test_cloud_offline_device_reached_locally_is_not_blocked_by_hems(self):
+        # Eifellayer: after a restart the Cloud listed the device as offline,
+        # ZenSDK still reached it but reports no HEMS field. Control stayed
+        # blocked as "HEMS unknown" for a whole day.
+        system_id = "cloud_mqtt:device-1"
+        self.fusion.set_online(system_id, False, transport=ZendureTransport.CLOUD_MQTT)
+        self.fusion.set_hems_monitoring(system_id, True, observed_at=self.now)
+        later = self.now + timedelta(seconds=61)
+        self.fusion.apply(report(later, {"electricLevel": 80}, transport="zensdk"))
+        state = self.fusion.snapshot(system_id, now=later).state
+        self.assertTrue(state.hems_active.valid)
+        self.assertFalse(state.hems_active.value)
+
     def test_inferred_hems_silence_cannot_clear_invalid_device_status(self):
         system_id = "cloud_mqtt:device-1"
         self.fusion.set_hems_monitoring(system_id, True, observed_at=self.now)

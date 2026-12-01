@@ -282,8 +282,20 @@ class NativeSourceFusion:
         # A stale inactive report can be renewed by an uninterrupted quiet
         # monitoring window. A previously active or malformed report still
         # needs affirmative evidence before control can resume.
+        # Eifellayer: a device the Cloud lists as offline while a local
+        # transport still reaches it cannot be driven by Zendure HEMS either
+        # (HEMS works through the Cloud). Then no transport reports a HEMS
+        # value and the best candidate is just "offline"/"unavailable"; use
+        # the same monitored quiet window as for a never reported value
+        # instead of blocking control for good.
         if trace["hems_active"].status is not ReadSourceStatus.CONFLICT and (
-            direct_hems.validity in {ValueValidity.NEVER_RECEIVED, ValueValidity.MISSING}
+            direct_hems.validity in {
+                ValueValidity.NEVER_RECEIVED,
+                ValueValidity.MISSING,
+                ValueValidity.OFFLINE,
+                ValueValidity.UNAVAILABLE,
+                ValueValidity.UNKNOWN,
+            }
             or (
                 direct_hems.validity is ValueValidity.STALE
                 and direct_hems.value is False
