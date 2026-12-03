@@ -93,6 +93,7 @@ from .const import (
     SETTING_CELL_VOLTAGE_CUTOFF,
     SETTING_CELL_VOLTAGE_RESUME,
     SETTING_PV_CHARGE_START_EXPORT_W,
+    SETTING_GROUP_PEAK_RESERVE_SOC,
     SETTING_FORECAST_BASE_LOAD,
     SETTING_LEARNED_PLANNING_ENABLED,
     SETTING_FULL_CHARGE_MAINTENANCE_ENABLED,
@@ -119,6 +120,7 @@ from .const import (
     DEFAULT_CELL_VOLTAGE_CUTOFF,
     DEFAULT_CELL_VOLTAGE_RESUME,
     DEFAULT_PV_CHARGE_START_EXPORT_W,
+    DEFAULT_GROUP_PEAK_RESERVE_SOC,
     DEFAULT_FORECAST_BASE_LOAD,
     DEFAULT_LEARNED_PLANNING_ENABLED,
     # modes
@@ -377,6 +379,14 @@ SEASON_WINTER_EVALUATION_END_HOUR = 16.0
 GROUP_LEAD_MINIMUM_RUNTIME_SECONDS = 600.0
 GROUP_LEAD_SOC_HYSTERESIS_PCT = 10.0
 GROUP_LEAD_IDLE_RESET_SECONDS = 60.0
+# A member leaves its peak reserve only after it climbed this far above it.
+GROUP_PEAK_RESERVE_HYSTERESIS_PCT = 2.0
+# A group plan that could not be built for one cycle is bridged with the last
+# valid plan of the same live slot for at most this long.
+ECONOMIC_PLAN_HOLD_SECONDS = 45.0
+ECONOMIC_PLAN_TRANSIENT_STATUSES = frozenset(
+    {"device_data_missing", "measurement_missing", "price_data_missing"}
+)
 GROUP_HANDOVER_POWER_TOLERANCE_W = 50.0
 GROUP_HANDOVER_FLOW_MAX_AGE_SECONDS = 30.0
 GROUP_HANDOVER_SETPOINT_MAX_AGE_SECONDS = 30.0
@@ -456,6 +466,25 @@ def _charge_price_opportunities(
         for point in points
         if now < point.start < horizon and math.isfinite(point.price) and point.price <= threshold
     ]
+
+
+def _group_discharge_within_budget(
+    target_w: float, member_limits: Mapping[str, Any], members: Sequence[str],
+) -> float:
+    """Cap a signed discharge target by the plan's summed member energy."""
+
+    budget_w = sum(
+        max(0.0, _to_float(value, 0.0) or 0.0)
+        for device_id, value in member_limits.items()
+        if device_id in members
+    )
+    return -min(max(0.0, -float(target_w)), budget_w)
+
+
+def _hems_confirmation_pending(snapshot: Mapping[str, Any]) -> bool:
+    """Return True while a member's HEMS state simply has no observation yet."""
+
+    return bool(snapshot.get("hems_blocked")) and snapshot.get("hems_status") == "unknown"
 
 
 def _group_member_power_limits(
@@ -1080,6 +1109,90 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 result_data["handover_pending"] = None
         return result_data
 
+    def _hold_economic_plan(
+        self,
+        now: datetime,
+        plan: dict[str, Any] | None,
+        power_w: float | None,
+    ) -> tuple[dict[str, Any] | None, float | None]:
+        """Bridge a single cycle in which the group plan cannot be built.
+
+        One missing SoC or member reading used to hand control to the
+        independent price rules for a few seconds. They redistributed the
+        group and could switch every member off. A plan that was valid a
+        moment ago, for the same live slot, is kept for a short while instead.
+        """
+
+        cache = getattr(self, "_economic_plan_cache", None)
+        if power_w is not None and isinstance(plan, dict):
+            self._economic_plan_cache = (
+                now,
+                dict(plan),
+                power_w,
+                dict(plan.get("_member_limits_w") or {}),
+            )
+            return plan, power_w
+        status = plan.get("status") if isinstance(plan, Mapping) else None
+        if status not in ECONOMIC_PLAN_TRANSIENT_STATUSES or cache is None:
+            self._economic_plan_cache = None
+            return plan, power_w
+        cached_at, cached_plan, cached_power, cached_limits = cache
+        age = (now - cached_at).total_seconds()
+        slot_end = None
+        for field in ("discharge_kwh", "grid_charge_kwh"):
+            window = cached_plan.get(field)
+            if isinstance(window, Mapping) and window.get("start") and dt_util.parse_datetime(
+                str(window["start"])
+            ) is not None:
+                start = dt_util.as_utc(dt_util.parse_datetime(str(window["start"])))
+                if start <= dt_util.as_utc(cached_at) + timedelta(seconds=1):
+                    slot_end = dt_util.parse_datetime(str(window.get("end") or ""))
+        if not 0 <= age <= ECONOMIC_PLAN_HOLD_SECONDS or (
+            slot_end is not None and dt_util.as_utc(now) >= dt_util.as_utc(slot_end)
+        ):
+            self._economic_plan_cache = None
+            return plan, power_w
+        held = dict(cached_plan)
+        held["held_after"] = dict(plan) if isinstance(plan, Mapping) else {"status": status}
+        if cached_limits:
+            held["_member_limits_w"] = dict(cached_limits)
+        return held, cached_power
+
+    def _group_peak_reserve_members(
+        self,
+        members: Sequence[str],
+        snapshots_by_id: Mapping[str, Mapping[str, Any]],
+    ) -> frozenset[str]:
+        """Return members held in their peak reserve, with 2 % hysteresis."""
+
+        reserve = _to_float(
+            self._get_setting(
+                SETTING_GROUP_PEAK_RESERVE_SOC, DEFAULT_GROUP_PEAK_RESERVE_SOC
+            ),
+            DEFAULT_GROUP_PEAK_RESERVE_SOC,
+        )
+        previous = self._persist.get("group_peak_reserve_members", ())
+        previous = (
+            set(previous)
+            if isinstance(previous, (list, tuple, set, frozenset))
+            else set()
+        )
+        held: set[str] = set()
+        if reserve is not None and math.isfinite(reserve) and len(members) > 1:
+            for device_id in members:
+                snapshot = snapshots_by_id.get(device_id, {})
+                soc = _to_float(snapshot.get("soc_pct"))
+                minimum = _to_float(snapshot.get("reserve_soc_pct"), 0.0) or 0.0
+                if soc is None or reserve <= minimum:
+                    continue
+                limit = reserve + (
+                    GROUP_PEAK_RESERVE_HYSTERESIS_PCT if device_id in previous else 0.0
+                )
+                if soc <= limit:
+                    held.add(device_id)
+        self._persist["group_peak_reserve_members"] = sorted(held)
+        return frozenset(held)
+
     def _stable_group_lead_device_id(
         self,
         *,
@@ -1107,6 +1220,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for item in natural_allocation.devices
             if _to_float(item.get("effective_limit_w"), 0.0) > 0.0
         }
+        # A member held in its peak reserve cannot lead while another member
+        # discharges normally.
+        normal_ids = {
+            str(item.get("device_id"))
+            for item in natural_allocation.devices
+            if str(item.get("device_id")) in eligible_ids
+            and "peak_reserve_only" not in (item.get("reasons") or ())
+        }
+        if normal_ids:
+            eligible_ids = normal_ids
         if natural_lead not in eligible_ids:
             return None
 
@@ -1248,7 +1371,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not ctx.grid_sensor_valid or not ctx.pv_sensor_valid:
             return {"status": "measurement_missing"}, None
         if not ctx.soc_limits_valid or not ctx.power_limits_valid or ctx.soc_min >= ctx.soc_max:
-            return {"status": "device_data_missing"}, None
+            return {"status": "device_data_missing", "detail": "limits_invalid"}, None
         scope = self._selected_energy_scope(self.entry)
         active_scope_groups = {
             key for key in scope.get("group_ids", ()) if groups.get(key, {}).get("control_enabled")
@@ -1279,10 +1402,10 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # offline member must not block the economic plan of the others.
         snapshots = {
             device_id: item for device_id, item in snapshots.items()
-            if item["available"]
+            if item["available"] and not _hems_confirmation_pending(item)
         }
         if not snapshots:
-            return {"status": "device_data_missing"}, None
+            return {"status": "device_data_missing", "detail": "no_member"}, None
         capacity = stored = 0.0
         devices = []
         batteries = []
@@ -1292,7 +1415,20 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 not item["available"] or not item["configured"] or not item["supported"]
                 or item["hems_blocked"] or item["protected"]
             ):
-                return {"status": "device_data_missing"}, None
+                flag = next(
+                    key for key, blocked in (
+                        ("offline", not item["available"]),
+                        ("not_configured", not item["configured"]),
+                        ("unsupported", not item["supported"]),
+                        ("hems_blocked", item["hems_blocked"]),
+                        ("protected", item["protected"]),
+                    ) if blocked
+                )
+                return {
+                    "status": "device_data_missing",
+                    "detail": f"member_{flag}",
+                    "member": str(item.get("name") or ""),
+                }, None
             soc = _to_float(item["soc_pct"])
             device_capacity = _to_float(item["capacity_kwh"])
             if device_capacity is None and device_id == runtime.selected_device_id:
@@ -1301,10 +1437,14 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc is None or not 0 <= soc <= 100 or device_capacity is None
                 or not math.isfinite(device_capacity) or device_capacity <= 0
             ):
-                return {"status": "device_data_missing"}, None
+                return {
+                    "status": "device_data_missing",
+                    "detail": "soc_or_capacity_missing",
+                    "member": str(item.get("name") or ""),
+                }, None
             reserve, maximum = float(item["reserve_soc_pct"]), float(item["maximum_soc_pct"])
             if not 0 <= reserve < maximum <= 100:
-                return {"status": "device_data_missing"}, None
+                return {"status": "device_data_missing", "detail": "soc_bounds_invalid"}, None
             capacity += device_capacity * (maximum - reserve) / 100.0
             stored += device_capacity * max(0.0, min(maximum, soc) - reserve) / 100.0
             input_limit = float(item["max_charge_w"])
@@ -1427,7 +1567,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 margin_pct=ctx.profit_margin_pct, allow_grid_charge=status == "active",
             ))
         if not schedule.dispatch:
-            return {"status": "device_data_missing"}, None
+            return {"status": "device_data_missing", "detail": "no_dispatch"}, None
         first = schedule.dispatch[0]
         summary = {
             "status": "active_partial_forecast" if split_fallback else status,
@@ -1787,10 +1927,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # reachable. Their targets come from the grid measurement, so any
         # output the offline device may still hold is already part of what
         # they compensate for. The group pauses only when no member is left.
+        # Eifellayer: a member whose Zendure-HEMS state is not yet confirmed
+        # (e.g. the 60 s quiet window right after a restart) is handled like
+        # an offline member: it receives no command, the others keep
+        # regulating on the grid measurement. Pausing the whole group here
+        # used to switch the reachable members off and import the full load.
         reachable_members = tuple(
             device_id for device_id in members
             if device_id in snapshot_by_id
             and snapshot_by_id[device_id]["available"]
+            and not _hems_confirmation_pending(snapshot_by_id[device_id])
         )
         offline_members = tuple(
             device_id for device_id in members
@@ -1800,6 +1946,11 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return (
                 "group_member_unavailable"
                 if any(device_id not in snapshot_by_id for device_id in members)
+                else "group_member_hems_blocked"
+                if any(
+                    _hems_confirmation_pending(snapshot_by_id[device_id])
+                    for device_id in members
+                )
                 else "group_member_offline",
                 None,
             )
@@ -1975,6 +2126,18 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "input" if target_w > 0 else "output"
         ):
             member_limits = intent_metadata.get("group_economic_member_limits_w")
+        if target_w < 0 and isinstance(member_limits, Mapping):
+            # Eifellayer: the plan splits a discharge slot between members
+            # only because their stored energy is interchangeable; the split
+            # itself is arbitrary and flipped the active device every quarter
+            # hour. Apply the planned energy as one group budget and let the
+            # stable lead order decide who delivers it.
+            target_w = _group_discharge_within_budget(target_w, member_limits, members)
+            member_limits = None
+        peak_reserve_members = (
+            self._group_peak_reserve_members(members, snapshot_by_id)
+            if target_w < 0 else frozenset()
+        )
         devices = tuple(
             ShadowDevice(
                 device_id=device_id,
@@ -1995,6 +2158,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     charging=target_w > 0,
                 ),
                 circuit_ids=tuple(device_circuits[device_id]),
+                peak_reserve_only=device_id in peak_reserve_members,
             )
             for device_id in members
         )
@@ -2012,7 +2176,13 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             natural_allocation=natural_allocation,
             snapshots_by_id=snapshot_by_id,
             soc_delta_pct=soc_delta_pct,
-            preferred_lead=selected_group.get("preferred_lead"),
+            # With every member inside its peak reserve, share the rest by
+            # stored energy so neither runs empty long before the other.
+            preferred_lead=(
+                None
+                if peak_reserve_members and set(members) <= peak_reserve_members
+                else selected_group.get("preferred_lead")
+            ),
         )
         allocation = allocate_staged_efficiency(
             target_w,
@@ -8473,6 +8643,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 selected_capacity_kwh=battery_capacity_kwh,
                 current_net_load_w=house_load - pv_w,
                 grid_charge_policy=grid_charge_policy,
+            )
+            economic_plan, ctx.economic_power_w = self._hold_economic_plan(
+                now, economic_plan, ctx.economic_power_w,
             )
             planned_member_limits = economic_plan.pop("_member_limits_w", None) if economic_plan else None
             if planned_member_limits and ctx.economic_power_w > 0:

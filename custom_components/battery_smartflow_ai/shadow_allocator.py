@@ -32,6 +32,10 @@ class ShadowDevice:
     max_discharge_w: float
     circuit_ids: tuple[str, ...] = ()
     block_reasons: tuple[str, ...] = ()
+    # Eifellayer: at or below its peak reserve a member only discharges for
+    # load the other members cannot cover, so the group keeps its combined
+    # peak power for as long as possible.
+    peak_reserve_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,14 +153,23 @@ def allocate_staged_efficiency(
         in {BALANCING_POLICY_ENERGY_WEIGHTED, BALANCING_POLICY_SOC_DELTA}
         else BALANCING_POLICY_ENERGY_WEIGHTED
     )
+    peak_reserve_ids: set[str] = set()
     if direction == "discharge":
         priority = (
             _soc_delta_discharge_priority
             if policy == BALANCING_POLICY_SOC_DELTA
             else _discharge_priority
         )
+        # A peak reserve only means something while another member can still
+        # discharge normally. When every member is in its reserve they all
+        # share the load again.
+        if any(not item[0].peak_reserve_only for item in candidates):
+            peak_reserve_ids = {
+                item[0].device_id for item in candidates if item[0].peak_reserve_only
+            }
         candidates.sort(
             key=lambda item: (
+                item[0].device_id in peak_reserve_ids,
                 item[0].device_id != preferred_lead_device_id,
                 priority(item[0]),
             )
@@ -181,10 +194,21 @@ def allocate_staged_efficiency(
     lead_device_id = candidates[0][0].device_id if candidates else None
     if lead_device_id:
         explanations[lead_device_id].append("lead_selected")
+    for device_id in peak_reserve_ids:
+        explanations[device_id].append("peak_reserve_only")
 
     remaining = target
-    for limit_index in (2, 1):
-        for device, maximum, preferred, _ in candidates:
+    tiers = (
+        [item for item in candidates if item[0].device_id not in peak_reserve_ids],
+        [item for item in candidates if item[0].device_id in peak_reserve_ids],
+    )
+    stages = [
+        (tier, limit_index)
+        for tier in tiers if tier
+        for limit_index in (2, 1)
+    ]
+    for tier, limit_index in stages:
+        for device, maximum, preferred, _ in tier:
             if remaining <= 0.5:
                 break
             stage_limit = preferred if limit_index == 2 else maximum

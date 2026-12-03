@@ -517,6 +517,9 @@
       "battery_packs": {
         "name": "Nombre de packs batterie"
       },
+      "group_peak_reserve_soc": {
+        "name": "Réserve de pointe du groupe"
+      },
       "pv_charge_start_export_w": {
         "name": "Début charge PV à partir de l’export"
       },

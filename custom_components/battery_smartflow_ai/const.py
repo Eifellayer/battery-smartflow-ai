@@ -39,7 +39,7 @@ def virtual_device_model(language: str | None) -> str:
 
 INTEGRATION_MANUFACTURER = "PalmManiac"
 INTEGRATION_MODEL = "Home Assistant Integration"
-INTEGRATION_VERSION = "6.0.10-eifellayer.35"
+INTEGRATION_VERSION = "6.0.10-eifellayer.36"
 
 # V5 native Zendure discovery is observation-only in the first development
 # build. The App Token is account discovery material and must never be copied
@@ -160,6 +160,10 @@ SETTING_CELL_VOLTAGE_RESUME = "cell_voltage_resume"
 
 SETTING_PV_CHARGE_START_EXPORT_W = "pv_charge_start_export_w"
 
+# Eifellayer: below this SoC a group member only covers load the other
+# members cannot deliver, so the group keeps its combined peak power longer.
+SETTING_GROUP_PEAK_RESERVE_SOC = "group_peak_reserve_soc"
+
 SETTING_FORECAST_BASE_LOAD = "forecast_base_load"
 
 SETTING_LEARNED_PLANNING_ENABLED = "learned_planning_enabled"
@@ -184,6 +188,7 @@ DEFAULT_CELL_VOLTAGE_CUTOFF = 3.00
 DEFAULT_CELL_VOLTAGE_RESUME = 3.18
 
 DEFAULT_PV_CHARGE_START_EXPORT_W = 80.0
+DEFAULT_GROUP_PEAK_RESERVE_SOC = 30.0
 
 DEFAULT_FORECAST_BASE_LOAD = 300.0
 

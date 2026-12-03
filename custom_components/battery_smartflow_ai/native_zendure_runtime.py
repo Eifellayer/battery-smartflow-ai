@@ -996,6 +996,11 @@ class NativeZendureRuntime:
                     "supported": bool(capabilities),
                     "hems_blocked": item.control_state
                     is DeviceControlState.HEMS_BLOCKED,
+                    "hems_status": (
+                        item.hems_status.value
+                        if getattr(item, "hems_status", None) is not None
+                        else None
+                    ),
                     "protected": bool(
                         protected is not None
                         and protected.valid

@@ -696,6 +696,9 @@
       "battery_packs": {
         "name": "Anzahl Akku-Packs"
       },
+      "group_peak_reserve_soc": {
+        "name": "Spitzenreserve der Gruppe"
+      },
       "pv_charge_start_export_w": {
         "name": "PV-Ladestart ab Einspeisung"
       },
