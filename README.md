@@ -10,6 +10,14 @@
 ![License](https://img.shields.io/github/license/PalmManiac/battery-smartflow-ai?style=for-the-badge)
 ![HACS](https://img.shields.io/badge/HACS-Default-blue?style=for-the-badge)
 
+## Über diesen Fork
+
+Dies ist ein privater Fork von [PalmManiac/battery-smartflow-ai](https://github.com/PalmManiac/battery-smartflow-ai). Die Integration stammt vom Originalentwickler; dieser Fork ergänzt sie um eigene Anpassungen, vor allem für die gemeinsame Steuerung mehrerer Speicher an einem Netzanschluss. Änderungen aus dem Original werden regelmäßig übernommen. Original und Fork stehen unter der MIT-Lizenz.
+
+## Haftungsausschluss
+
+Die Nutzung erfolgt auf eigene Gefahr. Die Integration steuert Lade-, Entlade- und Einspeiseleistung so, wie du sie einstellst, und prüft nicht, ob diese Einstellungen an deinem Netzanschluss zulässig sind. Für die Einhaltung der dort geltenden Regeln (zum Beispiel Grenzen für Steckersolargeräte, Vorgaben deines Netzbetreibers, Anmeldepflichten) ist jede Nutzerin und jeder Nutzer selbst verantwortlich. Es wird keine Gewähr für Funktion, Wirtschaftlichkeit oder Schäden an Geräten übernommen; im Übrigen gilt der Gewährleistungsausschluss der MIT-Lizenz.
+
 ## Unterstützung
 
 Battery SmartFlow AI ist ein privates Freizeitprojekt. Wenn dir die Integration hilft und du die weitere Entwicklung unterstützen möchtest, freue ich mich über eine kleine Unterstützung:

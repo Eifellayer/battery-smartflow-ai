@@ -44,7 +44,7 @@
     "step": {
       "reconfigure": {
         "title": "Reconfigure Battery SmartFlow AI",
-        "description": "Adjust the selected sensors",
+        "description": "Adjust the selected sensors\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.",
         "data": {
           "device_profile": "Device profile",
           "soc_entity": "Battery SoC sensor",
@@ -198,7 +198,7 @@
       },
       "native_external": {
         "title": "Set up Battery SmartFlow AI",
-        "description": "Select external measurements and price sources. Hardware data and pack capacities are detected automatically.",
+        "description": "Select external measurements and price sources. Hardware data and pack capacities are detected automatically.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.",
         "data": {
           "additional_battery_charge_entity": "Block discharge while active (optional)",
           "additional_battery_discharge_entity": "Block charging while active (optional)",
@@ -236,7 +236,7 @@
       },
       "legacy": {
         "title": "Set up Battery SmartFlow AI",
-        "description": "Select the required sensors",
+        "description": "Select the required sensors\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.",
         "data": {
           "device_profile": "Device profile",
           "soc_entity": "Battery SoC sensor",
@@ -367,13 +367,13 @@
         "description": "Create and manage persistent groups for configured systems. Newly discovered devices remain ungrouped until you assign them. Group membership does not enable multi-device power regulation.",
         "menu_options": {"group_create": "Create group", "group_edit_select": "Edit group or move systems", "group_remove": "Remove group"}
       },
-      "group_create": {"title": "Create battery group", "description": "Choose a name and optionally add configured systems. Group regulation stays off unless you explicitly enable it. Selecting a system already in another group moves it when you save.", "data": {"name": "Group name", "members": "Systems in group", "control_enabled": "Enable staged group regulation", "balancing_policy": "Balancing strategy", "soc_delta_pct": "SoC difference before switching (%)", "objective": "Group objective", "peak_import_limit_w": "Maximum grid import (W)", "ups_charge_target_soc_pct": "UPS charge target SoC (%)", "ups_reserve_soc_pct": "UPS reserve SoC (%)"}, "data_description": {"control_enabled": "Enables productive regulation for this group only when the integration control switch is on and its energy scope, electrical topology, devices and safety checks are valid."}},
+      "group_create": {"title": "Create battery group", "description": "Choose a name and optionally add configured systems. Group regulation stays off unless you explicitly enable it. Selecting a system already in another group moves it when you save.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.", "data": {"name": "Group name", "members": "Systems in group", "control_enabled": "Enable staged group regulation", "balancing_policy": "Balancing strategy", "soc_delta_pct": "SoC difference before switching (%)", "objective": "Group objective", "peak_import_limit_w": "Maximum grid import (W)", "ups_charge_target_soc_pct": "UPS charge target SoC (%)", "ups_reserve_soc_pct": "UPS reserve SoC (%)"}, "data_description": {"control_enabled": "Enables productive regulation for this group only when the integration control switch is on and its energy scope, electrical topology, devices and safety checks are valid."}},
       "group_edit_select": {"title": "Choose battery group", "data": {"group_id": "Group"}},
-      "group_edit": {"title": "Edit battery group", "description": "Selecting a system already in another group moves it when you save. Systems removed from this group remain configured and ungrouped.", "data": {"name": "Group name", "members": "Systems in group", "control_enabled": "Enable staged group regulation", "balancing_policy": "Balancing strategy", "soc_delta_pct": "SoC difference before switching (%)", "objective": "Group objective", "peak_import_limit_w": "Maximum grid import (W)", "ups_charge_target_soc_pct": "UPS charge target SoC (%)", "ups_reserve_soc_pct": "UPS reserve SoC (%)"}, "data_description": {"control_enabled": "Enables productive regulation for this group only when the integration control switch is on and its energy scope, electrical topology, devices and safety checks are valid."}},
+      "group_edit": {"title": "Edit battery group", "description": "Selecting a system already in another group moves it when you save. Systems removed from this group remain configured and ungrouped.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.", "data": {"name": "Group name", "members": "Systems in group", "control_enabled": "Enable staged group regulation", "balancing_policy": "Balancing strategy", "soc_delta_pct": "SoC difference before switching (%)", "objective": "Group objective", "peak_import_limit_w": "Maximum grid import (W)", "ups_charge_target_soc_pct": "UPS charge target SoC (%)", "ups_reserve_soc_pct": "UPS reserve SoC (%)"}, "data_description": {"control_enabled": "Enables productive regulation for this group only when the integration control switch is on and its energy scope, electrical topology, devices and safety checks are valid."}},
       "group_remove": {"title": "Remove battery group", "description": "Removing a group does not remove its systems. They remain configured and ungrouped.", "data": {"group_id": "Group"}},
       "energy_scopes": {"title": "Sensor assignments", "description": "Assign grid measurements, PV systems, forecast sources and price context to battery groups. This configures measurement contexts only; it does not enable productive multi-battery regulation.", "menu_options": {"energy_scope_create": "Create sensor assignment", "energy_scope_edit_select": "Edit sensor assignment", "energy_scope_remove_select": "Remove sensor assignment"}},
-      "electrical_topology": {"title": "Electrical topology", "description": "Describe circuits, shared upstream limits and off-grid load domains. This configuration does not enable device control.", "menu_options": {"topology_circuit_add": "Add circuit", "topology_circuit_remove": "Remove circuit", "topology_domain_add": "Add load domain", "topology_domain_remove": "Remove load domain", "topology_connection_add": "Map device output", "topology_connection_remove": "Remove device output"}},
-      "topology_circuit_add": {"title": "Add circuit", "description": "No current or power limit is assumed. Enter only limits that apply to this circuit.", "data": {"name": "Name", "phase": "Phase", "max_current_a": "Maximum current (A)", "max_power_w": "Maximum power (W)", "parent_circuit_id": "Shared upstream circuit"}},
+      "electrical_topology": {"title": "Electrical topology", "description": "Describe circuits, shared upstream limits and off-grid load domains. This configuration does not enable device control.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.", "menu_options": {"topology_circuit_add": "Add circuit", "topology_circuit_remove": "Remove circuit", "topology_domain_add": "Add load domain", "topology_domain_remove": "Remove load domain", "topology_connection_add": "Map device output", "topology_connection_remove": "Remove device output"}},
+      "topology_circuit_add": {"title": "Add circuit", "description": "No current or power limit is assumed. Enter only limits that apply to this circuit.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.", "data": {"name": "Name", "phase": "Phase", "max_current_a": "Maximum current (A)", "max_power_w": "Maximum power (W)", "parent_circuit_id": "Shared upstream circuit"}},
       "topology_domain_add": {"title": "Add load domain", "data": {"name": "Load domain name", "kind": "Load domain type"}},
       "topology_connection_add": {"title": "Map device output", "data": {"device_id": "Zendure system", "output_id": "Output name", "kind": "Output type", "circuit_id": "Circuit", "load_domain_id": "Load domain"}},
       "topology_circuit_remove": {"title": "Remove circuit", "data": {"record_id": "Circuit"}},
@@ -432,7 +432,7 @@
       },
       "native_zendure_controller": {
         "title": "Choose the active Zendure controller",
-        "description": "Select the configured system BSFAI should control for single-device operation. When group regulation is enabled, its configured group members can be controlled together.",
+        "description": "Select the configured system BSFAI should control for single-device operation. When group regulation is enabled, its configured group members can be controlled together.\n\n⚠️ **Note:** You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.",
         "data": {
           "native_zendure_active_device": "Active control system",
           "native_zendure_control_enabled": "Enable native Zendure control"
