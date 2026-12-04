@@ -1163,6 +1163,39 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             held["_member_limits_w"] = dict(cached_limits)
         return held, cached_power
 
+    def _native_group_pv_power(
+        self, runtime: Any, selected_pv_w: float | None,
+    ) -> float | None:
+        """Sum the native PV of all enabled group members.
+
+        Ported from upstream a0fb201 in a tolerant form: a member without a
+        fresh PV reading counts as 0 W instead of invalidating the whole
+        measurement, and without a group the selected device's PV is used.
+        """
+
+        selected_id = getattr(runtime, "selected_device_id", None)
+        if not isinstance(selected_id, str):
+            return selected_pv_w
+        members = enabled_group_members(
+            self.entry.options.get(CONF_BATTERY_GROUPS), selected_id
+        )
+        if len(members) < 2:
+            return selected_pv_w
+        try:
+            states = runtime.fresh_device_state_map()
+        except (AttributeError, TypeError, ValueError):
+            return selected_pv_w
+        total = 0.0
+        any_valid = False
+        for member in members:
+            reading = getattr(states.get(member), "pv_power_w", None)
+            value = _to_float(reading.value) if reading is not None and reading.valid else None
+            if value is None or not math.isfinite(value):
+                continue
+            total += max(0.0, value)
+            any_valid = True
+        return total if any_valid else selected_pv_w
+
     def _maintenance_price_windows(
         self,
         runtime: Any,
@@ -7604,7 +7637,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Native Zendure setup can operate without an external PV
                 # entity; use the device telemetry for all PV-based logic.
                 if pv is None:
-                    pv = native_pv
+                    pv = self._native_group_pv_power(native_runtime, native_pv)
 
             if soc is not None and (
                 not math.isfinite(float(soc))

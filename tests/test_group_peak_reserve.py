@@ -227,3 +227,23 @@ def test_only_an_unconfirmed_hems_state_is_skipped() -> None:
     assert _hems_confirmation_pending({"hems_blocked": True, "hems_status": "unknown"})
     assert not _hems_confirmation_pending({"hems_blocked": True, "hems_status": "active"})
     assert not _hems_confirmation_pending({"hems_blocked": False, "hems_status": "inactive"})
+
+
+def _pv_state(value, valid=True):
+    return SimpleNamespace(pv_power_w=SimpleNamespace(value=value, valid=valid))
+
+
+def test_group_pv_sums_members_and_tolerates_missing_readings() -> None:
+    coordinator = _coordinator()
+    coordinator.entry = SimpleNamespace(options={"battery_groups": {"version": 1, "groups": {
+        "home": {"name": "Haus", "members": [HYPER, SF800], "control_enabled": True},
+    }}})
+    runtime = SimpleNamespace(
+        selected_device_id=HYPER,
+        fresh_device_state_map=lambda: {HYPER: _pv_state(300.0), SF800: _pv_state(120.0)},
+    )
+    assert coordinator._native_group_pv_power(runtime, 300.0) == 420.0
+    runtime.fresh_device_state_map = lambda: {HYPER: _pv_state(300.0), SF800: _pv_state(None, False)}
+    assert coordinator._native_group_pv_power(runtime, 300.0) == 300.0
+    runtime.fresh_device_state_map = lambda: {}
+    assert coordinator._native_group_pv_power(runtime, 250.0) == 250.0
