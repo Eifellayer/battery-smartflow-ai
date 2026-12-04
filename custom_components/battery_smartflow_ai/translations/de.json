@@ -527,7 +527,7 @@
       "energy_scope_remove_select": {"title": "Sensorzuordnung entfernen", "description": "Beim Entfernen bleiben Batteriegruppen und Geräte unverändert.", "data": {"scope_id": "Sensorzuordnung"}},
       "training_start": {
         "title": "Passives Regelungstraining starten",
-        "description": "Das Training beobachtet ausschließlich den realen Betrieb. Es ändert keine Live-Regelparameter und sendet keine experimentellen Befehle. Das Ergebnis bleibt ein Shadow-Vorschlag.",
+        "description": "Das Training beobachtet ausschließlich den realen Betrieb. Es ändert keine Live-Regelparameter und sendet keine experimentellen Befehle. Das Ergebnis bleibt ein reiner Vorschlag.",
         "data": {"duration_minutes": "Trainingsdauer", "direction": "Richtung"},
         "data_description": {"duration_minutes": "Wähle 10, 30, 60, 120 Minuten oder 1440 Minuten (24 Stunden).", "direction": "Erfasse beide Richtungen oder nur Laden beziehungsweise Entladen."}
       },
@@ -541,7 +541,7 @@
       },
       "training_stopped": {
         "title": "Regelungstraining beendet",
-        "description": "Die aufgezeichnete Sitzung wurde im Shadow-Modus ausgewertet. Es wurden keine Vorschlagswerte aktiviert. Bestätige, um zum Einstellungsmenü zurückzukehren."
+        "description": "Die aufgezeichnete Sitzung wurde im Beobachtungsmodus ausgewertet. Es wurden keine Vorschlagswerte aktiviert. Bestätige, um zum Einstellungsmenü zurückzukehren."
       },
       "debug_start": {
         "title": "Debug-Aufzeichnung starten",
@@ -1100,7 +1100,7 @@
         "state": {
           "not_trained": "Noch nicht trainiert",
           "training": "Training läuft",
-          "candidate_proposed": "Shadow-Kandidat verfügbar",
+          "candidate_proposed": "Vorschlag verfügbar",
           "no_improvement": "Keine sichere Verbesserung gefunden",
           "insufficient_data": "Weitere Trainingsdaten erforderlich",
           "interrupted": "Unterbrochen – Teildaten gesichert"
@@ -1146,7 +1146,7 @@
         }
       },
       "shadow_allocation_status": {
-        "name": "Schattenverteilung",
+        "name": "Leistungsverteilung",
         "state": {
           "idle": "Kein Leistungsziel",
           "complete": "Ziel vollständig verteilt",

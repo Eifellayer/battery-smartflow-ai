@@ -1232,8 +1232,21 @@ class BatterySmartFlowDashboard extends HTMLElement {
         price.attributes.unit_of_measurement === threshold?.attributes?.unit_of_measurement &&
         Number.isFinite(Number(price.state)) && Number.isFinite(Number(threshold.state)) &&
         Number(price.state) < Number(threshold.state);
+      // Eifellayer: short handover and pause phases are normal operation.
+      // Show them as a notice instead of asking the user to check something.
+      const dispatchCode = dispatch ? String(dispatch).split(":")[0] : "";
+      const informational = new Set([
+        "group_control_active",
+        "group_control_handover_waiting_for_zero",
+        "group_control_pause",
+        "group_safe_handover",
+        "group_safe_stop",
+      ]).has(dispatchCode);
+      const notice = dispatchCode && dispatchCode !== "group_control_active" && informational
+        ? this._t(`health_dispatch_${dispatchCode}`)
+        : "";
       const blocked = Boolean((engine && engine.state !== "ok") ||
-        (dispatch && dispatch !== "group_control_active"));
+        (dispatch && !informational));
       let summary;
       if (engine && engine.state !== "ok") {
         summary = this._t(`health_engine_${engine.state}`);
@@ -1281,6 +1294,8 @@ class BatterySmartFlowDashboard extends HTMLElement {
       return [{
         title: allocation?.group_name || entry.system,
         summary, values, blocked, nextAction,
+        notice: notice && !notice.startsWith("health_dispatch_") ? notice : "",
+        severity: blocked ? "attention" : notice ? "info" : "ok",
         priceUnit: price?.attributes?.unit_of_measurement,
       }];
     });
@@ -1517,14 +1532,16 @@ class BatterySmartFlowDashboard extends HTMLElement {
     if (!systems.length && !messages.length) return "";
     const warningList = warnings.length ? `<ul class="health-warnings">${warnings.map((warning) =>
       `<li>${this._escape(warning)}</li>`).join("")}</ul>` : "";
-    const details = `${messages.map(({ title, summary, values, nextAction, priceUnit }) => `<article class="regulation-message">
-        <div class="regulation-now"><h3>${this._escape(title)}</h3><p>${this._escape(summary)}</p>
+    const details = `${messages.map(({ title, summary, values, nextAction, priceUnit, notice, severity }) => `<article class="regulation-message">
+        <div class="regulation-now severity-${this._escape(severity || "ok")}"><h3><i class="state-dot" aria-hidden="true"></i>${this._escape(title)}</h3><p>${this._escape(summary)}</p>
+        ${notice ? `<p class="regulation-notice">${this._escape(notice)}</p>` : ""}
         ${values.length ? `<small>${this._escape(values.join(" · "))}</small>` : ""}</div>
         ${this._operationPlan(nextAction, priceUnit)}
         ${this._energyBudget(nextAction)}
         <button type="button" class="tab price-preview-link" data-view="energy">${this._escape(this._t("price_preview"))}</button>
       </article>`).join("")}`;
-    return `<section class="section health-summary ${needsAttention ? "attention" : "healthy"}" aria-label="${this._escape(this._t("system_health"))}"><div class="section-head"><h2>${this._escape(this._t("system_health"))}</h2><span class="health-state">${this._escape(this._t(needsAttention ? "attention" : systems.length ? "all_online" : "health_waiting"))}</span></div>${warningList}${details}<div class="health-grid"><article><small>${this._escape(this._t("online_systems"))}</small><strong>${online} / ${systems.length}</strong></article><article><small>${this._escape(this._t("offline_systems"))}</small><strong>${offline}</strong></article><article><small>${this._escape(this._t("oldest_telemetry"))}</small><strong>${this._escape(oldest == null ? this._t("unavailable") : this._t(`telemetry_age_${oldest}`))}</strong></article></div></section>`;
+    const healthClass = needsAttention ? "attention" : messages.some((message) => message.severity === "info") ? "info" : "healthy";
+    return `<section class="section health-summary ${healthClass}" aria-label="${this._escape(this._t("system_health"))}"><div class="section-head"><h2>${this._escape(this._t("system_health"))}</h2><span class="health-state"><i class="state-dot" aria-hidden="true"></i>${this._escape(this._t(needsAttention ? "attention" : messages.some((message) => message.severity === "info") ? "health_state_info" : systems.length ? "health_state_running" : "health_waiting"))}</span></div>${warningList}${details}<div class="health-grid"><article><small>${this._escape(this._t("online_systems"))}</small><strong>${online} / ${systems.length}</strong></article><article><small>${this._escape(this._t("offline_systems"))}</small><strong>${offline}</strong></article><article><small>${this._escape(this._t("oldest_telemetry"))}</small><strong>${this._escape(oldest == null ? this._t("unavailable") : this._t(`telemetry_age_${oldest}`))}</strong></article></div></section>`;
   }
 
   _batteryGroupMemberCard(member, entities) {
@@ -1548,26 +1565,72 @@ class BatterySmartFlowDashboard extends HTMLElement {
       ? this._topologyStatus(system.status)
       : this._t(online ? "online" : "offline");
     const setupRequired = member.setup_status === "setup_required";
-    return `<article class="group-member-card" style="padding:12px;border:1px solid var(--line);border-radius:9px;background:#172b3a"><div class="group-member-layout">${image ? `<img class="group-member-image" src="${image}" alt="" aria-hidden="true" loading="lazy">` : ""}<div class="group-member-content"><div class="system-head"><div><strong>${this._escape(name)}</strong><small>${this._escape(model)}</small></div><span class="status ${online ? "" : "offline"}">${this._escape(this._t(online ? "online" : "offline"))}</span></div><div class="device-meta">${this._escape(this._t("configured_path"))}: ${this._escape(transport)} · ${this._escape(this._t("status"))}: ${this._escape(status)} · ${this._escape(this._t("packs"))}: ${this._escape(packCount ?? "—")}${setupRequired ? ` · ${this._escape(this._t("setup_required"))}` : ""}</div>${packSoc ? `<div class="device-meta">${packSoc}</div>` : ""}</div></div></article>`;
+    return `<article class="group-member-card"><div class="group-member-layout">${image ? `<img class="group-member-image" src="${image}" alt="" aria-hidden="true" loading="lazy">` : ""}<div class="group-member-content"><div class="system-head"><div><strong>${this._escape(name)}</strong>${this._searchText(model) === this._searchText(name) ? "" : `<small>${this._escape(model)}</small>`}</div><span class="status ${online ? "" : "offline"}">${this._escape(this._t(online ? "online" : "offline"))}</span></div><div class="device-meta">${this._escape(this._t("configured_path"))}: ${this._escape(transport)} · ${this._escape(this._t("status"))}: ${this._escape(status)} · ${this._escape(this._t("packs"))}: ${this._escape(packCount ?? "—")}${setupRequired ? ` · ${this._escape(this._t("setup_required"))}` : ""}</div>${packSoc ? `<div class="device-meta">${packSoc}</div>` : ""}</div></div></article>`;
   }
 
   _shadowAllocationCard(entry) {
+    // Eifellayer: one row per battery with role, share bar and plain reasons
+    // instead of a dense text block.
     const entityId = entry.shadow_allocation_entity;
     const entity = entityId ? this._hass?.states?.[entityId] : null;
     const allocation = entity?.attributes;
     if (!allocation || !Array.isArray(allocation.devices)) return "";
+    const locale = this._hass?.locale?.language;
+    const watts = (value) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? `${Math.round(number).toLocaleString(locale)} W` : "—";
+    };
     const status = entity.state || "unavailable";
+    const directionKey = allocation.direction === "charge" ? "charge" : allocation.direction === "discharge" ? "discharge" : "";
+    const direction = directionKey ? this._t(directionKey) : this._t("shadow_idle");
+    const blockingReasons = new Set([
+      "setup_incomplete", "device_unsupported", "device_offline", "hems_blocks_control",
+      "device_protection_active", "soc_unavailable", "device_not_discovered",
+    ]);
     const devices = allocation.devices.map((device) => {
-      const reasons = (device.reasons || []).map((reason) => this._t(`shadow_${reason}`)).join(" · ");
-      const soc = device.soc_pct === null || device.soc_pct === undefined ? "" : ` · SoC ${this._escape(device.soc_pct)} %`;
-      const limit = device.effective_limit_w === undefined ? "" : ` · Limit ${this._escape(device.effective_limit_w)} W`;
-      const preferred = device.preferred_limit_w === undefined ? "" : ` · ${this._escape(this._t("shadow_preferred"))} ${this._escape(device.preferred_limit_w)} W`;
-      return `<div class="device-meta"><strong>${this._escape(device.name || this._t("system"))}</strong>: ${this._escape(device.proposed_power_w ?? 0)} W${limit}${preferred}${soc}${reasons ? `<br>${this._escape(this._t("shadow_reasons"))}: ${this._escape(reasons)}` : ""}</div>`;
+      const reasons = device.reasons || [];
+      const lead = device.device_id === allocation.lead_device_id;
+      const reserve = reasons.includes("peak_reserve_only");
+      const blocked = reasons.some((reason) => blockingReasons.has(reason));
+      const power = Math.abs(Number(device.proposed_power_w) || 0);
+      const limit = Math.max(0, Number(device.effective_limit_w) || 0);
+      const preferred = Number(device.preferred_limit_w);
+      const share = limit > 0 ? Math.min(100, (power / limit) * 100) : 0;
+      const preferredAt = limit > 0 && Number.isFinite(preferred) && preferred > 0 && preferred < limit
+        ? (preferred / limit) * 100
+        : null;
+      const roles = [
+        lead ? `<span class="role-chip lead">${this._escape(this._t("shadow_role_lead"))}</span>` : "",
+        reserve ? `<span class="role-chip reserve">${this._escape(this._t("shadow_role_reserve"))}</span>` : "",
+        blocked ? `<span class="role-chip blocked">${this._escape(this._t("shadow_role_blocked"))}</span>` : "",
+      ].join("");
+      const soc = Number(device.soc_pct);
+      const socBand = !Number.isFinite(soc) ? "unknown" : soc < 20 ? "low" : soc < 50 ? "medium" : "high";
+      const socChip = Number.isFinite(soc)
+        ? `<span class="pack-soc" data-soc-band="${socBand}">${this._escape(Math.round(soc))} %</span>`
+        : "";
+      const reasonText = reasons
+        .filter((reason) => reason !== "lead_selected" && reason !== "peak_reserve_only")
+        .map((reason) => this._t(`shadow_${reason}`))
+        .filter((text) => text && !text.startsWith("shadow_"))
+        .join(" · ");
+      return `<div class="alloc-row${blocked ? " blocked" : ""}">
+        <div class="alloc-head"><strong>${this._escape(device.name || this._t("system"))}</strong>${roles}<span class="alloc-spacer"></span>${socChip}</div>
+        <div class="alloc-bar" role="img" aria-label="${this._escape(`${watts(power)} ${this._t("shadow_of_limit")} ${watts(limit)}`)}"><i class="${directionKey || "idle"}" style="width:${share.toFixed(1)}%"></i>${preferredAt == null ? "" : `<b style="left:${preferredAt.toFixed(1)}%" title="${this._escape(`${this._t("shadow_preferred_mark")} ${watts(preferred)}`)}"></b>`}</div>
+        <div class="alloc-meta"><span class="alloc-power">${this._escape(watts(power))}</span><span>${this._escape(this._t("shadow_of_limit"))} ${this._escape(watts(limit))}${preferredAt == null ? "" : ` · ${this._escape(this._t("shadow_preferred_mark"))} ${this._escape(watts(preferred))}`}</span></div>
+        ${reasonText ? `<small class="alloc-reasons">${this._escape(reasonText)}</small>` : ""}
+      </div>`;
     }).join("");
-    const lead = (allocation.devices || []).find((device) => device.device_id === allocation.lead_device_id);
-    const direction = allocation.direction === "charge" ? this._t("charge") : allocation.direction === "discharge" ? this._t("discharge") : "—";
     const title = allocation.control_enabled ? "shadow_allocation_enabled" : "shadow_allocation";
-    return `<article class="group-summary-card shadow-allocation-card" style="padding:14px;margin:10px 0;border:1px solid var(--line);border-radius:10px"><div class="system-head"><strong>${this._escape(this._t(title))}${allocation.group_name ? ` · ${this._escape(allocation.group_name)}` : ""}</strong><span>${this._escape(this._t(`shadow_${status}`))}</span></div><div class="device-meta">${this._escape(this._t("shadow_group_target"))}: ${this._escape(direction)} ${this._escape(allocation.requested_power_w ?? 0)} W · ${this._escape(this._t("shadow_proposed"))}: ${this._escape(allocation.proposed_power_w ?? 0)} W${allocation.unallocated_power_w ? ` · ${this._escape(this._t("shadow_unallocated"))}: ${this._escape(allocation.unallocated_power_w)} W` : ""}${lead ? ` · ${this._escape(this._t("shadow_lead"))}: ${this._escape(lead.name)}` : ""}</div>${devices}</article>`;
+    const statusText = this._t(`shadow_${status}`);
+    const unallocated = Number(allocation.unallocated_power_w);
+    const chips = [
+      `<span class="info-chip ${directionKey || "idle"}">${this._escape(direction)}${directionKey ? ` · ${this._escape(watts(allocation.requested_power_w))}` : ""}</span>`,
+      Number.isFinite(unallocated) && unallocated > 0.5
+        ? `<span class="info-chip warn">${this._escape(this._t("shadow_unallocated"))}: ${this._escape(watts(unallocated))}</span>`
+        : "",
+    ].join("");
+    return `<article class="group-card alloc-card"><div class="system-head"><strong>${this._escape(this._t(title))}${allocation.group_name ? ` · ${this._escape(allocation.group_name)}` : ""}</strong><span class="alloc-status ${this._escape(status)}">${this._escape(statusText.startsWith("shadow_") ? status : statusText)}</span></div><div class="chip-row">${chips}</div><div class="alloc-list">${devices}</div></article>`;
   }
 
   _batteryGroupsView(entities) {
@@ -1585,10 +1648,10 @@ class BatterySmartFlowDashboard extends HTMLElement {
         const balance = `${this._t("balancing_policy")}: ${this._t(policy)}${group.balancing_policy === "soc_delta" ? ` · ${this._t("balancing_soc_delta_value")}: ${this._escape(group.soc_delta_pct ?? 10)} %` : ""}`;
         const objective = group.objective || "near_zero";
         const objectiveSummary = `${this._t("group_objective")}: ${this._t(`group_objective_${objective}`)}${objective === "peak_shaving" ? ` · ${this._t("peak_import_limit_w")}: ${this._escape(group.peak_import_limit_w ?? 3000)} W` : objective === "ups_price_arbitrage" ? ` · ${this._t("ups_charge_target_soc_pct")}: ${this._escape(group.ups_charge_target_soc_pct ?? 80)} % · ${this._t("ups_reserve_soc_pct")}: ${this._escape(group.ups_reserve_soc_pct ?? 20)} %` : ""}`;
-        return `<article class="group-summary-card" style="padding:14px;margin:10px 0;border:1px solid var(--line);border-radius:10px"><div class="system-head"><strong>${this._escape(group.name)}</strong><span class="status ${healthy ? "" : "offline"}">${this._escape(groupStatus)}</span></div><div class="device-meta">${this._escape(balance)}</div><div class="device-meta">${this._escape(objectiveSummary)}</div><div class="group-member-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:10px">${members.length ? members.map((member) => this._batteryGroupMemberCard(member, entities)).join("") : `<p class="muted">${this._escape(this._t("no_group_members"))}</p>`}</div></article>`;
+        return `<article class="group-summary-card group-card"><div class="system-head"><strong class="group-title">${this._escape(group.name)}</strong><span class="status ${healthy ? "" : "offline"}">${this._escape(groupStatus)}</span></div><div class="chip-row"><span class="info-chip">${this._escape(objectiveSummary)}</span><span class="info-chip">${this._escape(balance)}</span></div><h4 class="group-subtitle">${this._escape(this._t("group_members_heading"))}</h4><div class="group-member-list">${members.length ? members.map((member) => this._batteryGroupMemberCard(member, entities)).join("") : `<p class="muted">${this._escape(this._t("no_group_members"))}</p>`}</div></article>`;
       }).join("");
       const ungrouped = (entry.ungrouped || []).length
-        ? `<article class="group-summary-card" style="padding:14px;margin:10px 0;border:1px solid var(--line);border-radius:10px"><strong>${this._escape(this._t("ungrouped_systems"))}</strong><div class="group-member-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:10px">${entry.ungrouped.map((member) => this._batteryGroupMemberCard(member, entities)).join("")}</div></article>`
+        ? `<article class="group-summary-card group-card"><strong class="group-title">${this._escape(this._t("ungrouped_systems"))}</strong><div class="group-member-list">${entry.ungrouped.map((member) => this._batteryGroupMemberCard(member, entities)).join("")}</div></article>`
         : "";
       const empty = !groups && !ungrouped
         ? `<p class="muted">${this._escape(this._t("no_groups_yet"))}</p>`
@@ -1598,7 +1661,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
         const grid = (scope.grid_entities || []).length ? scope.grid_entities.join(", ") : this._t("scope_no_grid");
         const phases = (scope.grid_phase_entities || []).map((entityId) => `${this._escape(this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId)}: ${this._escape(this._value(this._hass?.states?.[entityId]))}`).join(" · ");
         const pvSources = (scope.pv_sources || []).map((source) => `${this._escape(source.name)} · ${this._escape(this._selectorText(source.mode))} · ${Number(source.power_entities.length)} ${this._t("scope_power_sensors")} · ${Number(source.forecast_count)} ${this._t("scope_forecasts")}`).join("<br>");
-        return `<article class="group-summary-card" style="padding:14px;margin:10px 0;border:1px solid var(--line);border-radius:10px"><div class="system-head"><strong>${this._escape(scope.name)}</strong><span>${this._escape(this._t("scope_groups"))}: ${this._escape(groupNames)}</span></div><div class="device-meta">${this._escape(this._t("grid_mode"))}: ${this._escape(this._selectorText(scope.grid_mode))} · ${this._escape(this._t("scope_grid_sensors"))}: ${this._escape(grid)}</div>${phases ? `<div class="device-meta">${this._escape(this._t("scope_phase_sensors"))}: ${phases}</div>` : ""}<div class="device-meta">${pvSources || this._escape(this._t("scope_no_pv"))}</div></article>`;
+        return `<article class="group-summary-card group-card"><div class="system-head"><strong>${this._escape(scope.name)}</strong><span>${this._escape(this._t("scope_groups"))}: ${this._escape(groupNames)}</span></div><div class="device-meta">${this._escape(this._t("grid_mode"))}: ${this._escape(this._selectorText(scope.grid_mode))} · ${this._escape(this._t("scope_grid_sensors"))}: ${this._escape(grid)}</div>${phases ? `<div class="device-meta">${this._escape(this._t("scope_phase_sensors"))}: ${phases}</div>` : ""}<div class="device-meta">${pvSources || this._escape(this._t("scope_no_pv"))}</div></article>`;
       }).join("");
       const scopeEmpty = scopes ? "" : `<p class="muted">${this._escape(this._t("scope_none"))}</p>`;
       const topology = entry.electrical_topology || {};
@@ -1776,7 +1839,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
     });
     const hardwareCards = hardwareLimits.map((entity) => `<div class="entity"><span>${this._escape(this._label(entity))}</span><strong>${this._escape(this._value(entity))}</strong></div>`).join("");
     return `<section class="section"><div class="section-head"><h2>${this._escape(this._t("operating_mode"))}</h2><small>${this._escape(this._t("existing_selects"))}</small></div><div class="control-grid">${selectCards || `<div class="empty">${this._escape(this._t("no_selects"))}</div>`}</div></section>
-      <section class="section"><div class="section-head"><h2>${this._escape(this._t("settings"))}</h2><small>${this._escape(this._t("saved_ha"))}</small></div>${groupedNumbers || `<div class="empty">${this._escape(this._t("no_numbers"))}</div>`}</section>
+      <section class="section"><div class="section-head"><h2>${this._escape(this._t("settings"))}</h2><small>${this._escape(this._t("saved_ha"))}</small></div><p class="feed-in-warning" role="note">${this._escape(this._t("controls_feed_in_warning"))}</p>${groupedNumbers || `<div class="empty">${this._escape(this._t("no_numbers"))}</div>`}</section>
       ${hardwareCards ? `<section class="section"><div class="section-head"><h2>${this._escape(this._t("hardware_limits"))}</h2><small>${this._escape(this._t("read_only"))}</small></div><div class="inventory">${hardwareCards}</div><p class="explain">${this._escape(this._t("hardware_explain"))}</p></section>` : ""}
       <p class="explain">${this._escape(this._t("control_explain"))}</p>`;
   }
@@ -3640,6 +3703,32 @@ class BatterySmartFlowDashboard extends HTMLElement {
         .topology-form-errors{margin:0 0 12px;padding:10px 13px;border:1px solid #8b4848;border-left:4px solid #ec7777;border-radius:8px;background:#382426;color:#ffdede}.topology-form-errors p{margin:0;line-height:1.45}.topology-form-errors p+p{margin-top:6px}
         .group-wizard-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 22px;padding:14px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(135deg,rgba(20,183,213,.08),rgba(34,46,54,.34))}.group-wizard-actions .apply{margin:0;min-width:150px}.group-wizard-actions .apply:first-child{border-color:var(--cyan);background:#123d4b}.group-wizard-actions .apply:last-child{border-color:#6a5151;background:#33282a}
         .options-modal-backdrop{position:fixed;z-index:1000;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,36px);overflow:auto;background:rgba(5,8,10,.76);backdrop-filter:blur(5px)}.options-modal{display:flex;flex-direction:column;width:min(100%,720px);max-height:min(90vh,900px);min-width:0;overflow:hidden;padding:22px;border:1px solid #3c6877;border-top:3px solid #35bddc;border-radius:14px;background:#1b1e21;color:#e7e9eb;box-shadow:0 24px 80px #000a;animation:settings-dialog-enter .18s ease-out}.options-modal-wide{width:min(100%,1080px)}.options-modal-topology{width:min(100%,1160px)}.options-modal .option-editor-body{width:100%;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:0 4px 4px 0}.options-modal-sensors .option-field{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.5fr);align-items:start;gap:12px;min-width:0;margin:8px 0;padding:12px}.options-modal-sensors .option-field>span{min-width:0;overflow-wrap:anywhere}.options-modal-sensors .option-field>.entity-picker,.options-modal-sensors .option-field>select,.options-modal-sensors .option-field>input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;max-width:100%}.options-modal-sensors .entity-picker{display:grid;gap:8px}.options-modal-sensors details.entity-picker{display:block}.options-modal-sensors .entity-picker input[type=search]{box-sizing:border-box;width:100%;min-width:0;max-width:100%}.options-modal-sensors .entity-search-hint{margin:0;color:var(--muted);font-size:12px;line-height:1.4}.options-modal-sensors .entity-picker summary{min-width:0;overflow-wrap:anywhere;cursor:pointer;padding:10px 12px;border:1px solid #3d7888;border-radius:7px;background:#17323d;color:#e4f6fa}.options-modal-sensors .entity-choices{max-height:min(230px,32vh);min-width:0;overflow-x:hidden;overflow-y:auto;margin-top:8px;border:1px solid #35464e;border-radius:7px;background:#131c22}.options-modal-sensors .entity-choice{display:flex;align-items:flex-start;gap:10px;width:100%;min-width:0;box-sizing:border-box;padding:9px 11px;cursor:pointer;border-bottom:1px solid #2c383e}.options-modal-sensors .entity-choice[hidden]{display:none}.options-modal-sensors .entity-choice input{flex:none;width:18px;height:18px;margin-top:2px}.options-modal-sensors .entity-choice span{flex:1;min-width:0;overflow-wrap:anywhere}.options-modal-sensors .entity-choice small{display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere}.options-modal-header{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #343a40}.options-modal-header h2{margin:0;font-size:19px}.options-modal-header small{display:block;margin-top:6px;color:var(--muted);line-height:1.45}.options-modal-close{flex:none;width:38px;height:38px;border:1px solid #4b535a;border-radius:8px;background:#25292d;color:#eef0f1;font-size:25px;line-height:1;cursor:pointer}.options-modal-close:hover{border-color:var(--cyan);background:#183847}.options-modal-cancel{flex:none;margin-top:12px}@keyframes settings-dialog-enter{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}@media(max-width:700px){.options-modal-sensors .option-field{grid-template-columns:minmax(0,1fr);gap:8px}}@media(max-width:520px){.group-wizard-actions{display:grid;grid-template-columns:1fr}.group-wizard-actions .apply{width:100%}.options-modal-backdrop{place-items:end center;padding:0}.options-modal{width:100%;max-height:92vh;padding:18px 16px calc(18px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0}.options-modal .options-field input:not([type=checkbox]),.options-modal .options-field select{max-width:65%}}@media(prefers-reduced-motion:reduce){.options-modal{animation:none}}
+        /* Eifellayer: status colours, group cards and power distribution */
+        .state-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
+        .health-summary.info .health-state{border-color:#3f6578;background:#1e3440;color:#bfe9f6}
+        .regulation-now{border-left:4px solid #56cf83}.regulation-now h3{display:flex;align-items:center}.regulation-now h3 .state-dot{color:#56cf83}
+        .regulation-now.severity-info{border-left-color:#35bddc}.regulation-now.severity-info h3 .state-dot{color:#35bddc}
+        .regulation-now.severity-attention{border-left-color:#f0c34e;background:#2c2a20}.regulation-now.severity-attention h3 .state-dot{color:#f0c34e}
+        .regulation-notice{margin:8px 0 0!important;font-size:14px!important;font-weight:450!important;color:#bfe9f6}
+        .group-card{padding:16px;margin:12px 0;border:1px solid var(--line);border-radius:12px;background:#1f2428}
+        .group-title{font-size:17px}.group-subtitle{margin:14px 0 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+        .chip-row{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+        .info-chip{display:inline-flex;align-items:center;padding:5px 10px;border:1px solid #3a434a;border-radius:999px;background:#262c31;color:#d3d9dd;font-size:12px;line-height:1.3}
+        .info-chip.discharge{border-color:#6b5a2d;background:#2f2a1c;color:#f4d78b}.info-chip.charge{border-color:#2f6046;background:#1d3127;color:#b8ecca}.info-chip.warn{border-color:#78633b;background:#3a3120;color:#f4d78b}
+        .group-member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+        .group-member-card{padding:12px;border:1px solid #2c4b60;border-radius:10px;background:#172b3a}.group-member-card .device-meta{font-size:13px;line-height:1.45}
+        .alloc-card{border-left:4px solid var(--cyan)}.alloc-status{font-size:12px;color:var(--muted)}.alloc-status.complete{color:#a8e5ba}.alloc-status.partial,.alloc-status.unavailable,.alloc-status.incomplete_inventory{color:#f4d78b}
+        .alloc-list{display:grid;gap:12px;margin-top:14px}
+        .alloc-row{padding:12px 14px;border:1px solid #343c43;border-radius:10px;background:#242a2f}.alloc-row.blocked{border-color:#744849;background:#2c2224}
+        .alloc-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.alloc-spacer{flex:1}
+        .role-chip{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.02em}
+        .role-chip.lead{background:#183847;color:#bfe9f6;border:1px solid #2f6d86}.role-chip.reserve{background:#2f2a1c;color:#f4d78b;border:1px solid #6b5a2d}.role-chip.blocked{background:#3a2526;color:#f2aaaa;border:1px solid #744849}
+        .alloc-bar{position:relative;height:10px;margin:10px 0 6px;border-radius:999px;background:#30363c;overflow:visible}
+        .alloc-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#1bb7df,#54d08a);transition:width .4s ease}.alloc-bar i.discharge{background:linear-gradient(90deg,#f0a64e,#f0c34e)}.alloc-bar i.idle{background:#4b535a}
+        .alloc-bar b{position:absolute;top:-3px;width:2px;height:16px;border-radius:1px;background:#e7e9eb;opacity:.55}
+        .alloc-meta{display:flex;align-items:baseline;gap:8px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.alloc-power{font-size:17px;font-weight:650;color:#eef2f4;white-space:nowrap}
+        .alloc-reasons{display:block;margin-top:6px;color:#aeb8c1;font-size:12px;line-height:1.4}
+        .feed-in-warning{margin:0 0 14px;padding:10px 14px;border:1px solid #6e5534;border-left:4px solid #f0c34e;border-radius:9px;background:#322a1c;color:#f4d78b;font-size:13px;line-height:1.5}
       </style>
       <main class="shell">
         <header><div><h1>Battery SmartFlow AI</h1><p class="sub">${this._escape(this._t("subtitle"))}</p><small class="versionline">${this._escape(this._t("version"))} ${this._escape(this._panel?.config?.integration_version || "—")} · ${this._escape(this._t("dashboard_version"))} ${this._escape(this._panel?.config?.dashboard_version || "—")}</small><a class="home-link" href="/" data-home>← ${this._escape(this._t("home_assistant"))}</a></div><div class="badge">● ${this._escape(this._t("live"))} ${this._escape(updated)}</div></header>
