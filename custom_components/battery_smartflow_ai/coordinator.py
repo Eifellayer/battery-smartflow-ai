@@ -307,6 +307,7 @@ from .market_price import (
 )
 from .manual_standby import active_power_direction
 from .full_charge_maintenance_runtime import FullChargeMaintenanceRuntime
+from .core.full_charge_maintenance import cheapest_full_charge_window
 from .full_charge_maintenance_control import apply_maintenance_charge_request
 from .grid_event_refresh import grid_refresh_delay, grid_value_changed
 from .energy_scopes import (
@@ -1157,6 +1158,42 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if cached_limits:
             held["_member_limits_w"] = dict(cached_limits)
         return held, cached_power
+
+    def _maintenance_price_windows(
+        self,
+        runtime: Any,
+        price_points: Sequence[Any],
+        now: datetime,
+        *,
+        reserve_soc_pct: float,
+        maximum_soc_pct: float,
+    ) -> dict[str, tuple[datetime, datetime]]:
+        """Cheapest known window per system to charge it completely full."""
+
+        if not price_points or not hasattr(runtime, "shadow_allocation_snapshots"):
+            return {}
+        try:
+            snapshots = runtime.shadow_allocation_snapshots(
+                reserve_soc_pct=reserve_soc_pct,
+                maximum_soc_pct=maximum_soc_pct,
+            )
+        except (TypeError, ValueError):
+            return {}
+        windows: dict[str, tuple[datetime, datetime]] = {}
+        for item in snapshots:
+            device_id = str(item.get("device_id") or "")
+            soc = _to_float(item.get("soc_pct"))
+            capacity = _to_float(item.get("capacity_kwh"))
+            max_charge = _to_float(item.get("max_charge_w"))
+            if not device_id or soc is None or capacity is None or max_charge is None:
+                continue
+            window = cheapest_full_charge_window(
+                price_points, now,
+                soc_pct=soc, capacity_kwh=capacity, max_charge_w=max_charge,
+            )
+            if window is not None:
+                windows[device_id] = window
+        return windows
 
     def _group_peak_reserve_members(
         self,
@@ -8697,7 +8734,13 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and hasattr(native_runtime, "full_charge_maintenance_input")
                 and getattr(native_runtime, "discovered_device_ids", ())
             ):
+                maintenance_windows = self._maintenance_price_windows(
+                    native_runtime, price_points, now,
+                    reserve_soc_pct=float(soc_min),
+                    maximum_soc_pct=float(soc_max),
+                )
                 for system_id in native_runtime.discovered_device_ids:
+                    cheapest = maintenance_windows.get(system_id)
                     maintenance_input = native_runtime.full_charge_maintenance_input(
                         device_id=system_id,
                         now=now,
@@ -8707,9 +8750,17 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             or float(grid_export or 0.0)
                             >= float(pv_charge_start_export_w)
                         ),
+                        # Eifellayer: with a price forecast the full charge
+                        # runs in the cheapest window that can fill the
+                        # battery; the valley rule is only the fallback.
                         price_window_favorable=bool(
-                            price_now is not None
+                            cheapest[0] <= now < cheapest[1]
+                            if cheapest is not None
+                            else price_now is not None
                             and self._engine._is_valley_price_now(ctx)
+                        ),
+                        cheaper_window_ahead=bool(
+                            cheapest is not None and now < cheapest[0]
                         ),
                         strategic_charge_active=bool(
                             system_id == native_runtime.selected_device_id

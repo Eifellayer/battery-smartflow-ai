@@ -288,6 +288,24 @@ class NativePowerControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.pv_window_favorable)
         self.assertGreater(target.maximum_charge_power_for(DEVICE), 0.0)
 
+    def test_maintenance_input_ready_without_direct_hems_reading(self):
+        # ZenSDK meldet kein hemsState: die Wartung richtet sich wie die
+        # Steuerung nach dem zusammengeführten Steuerungszustand.
+        target = runtime()
+        target._refresh_write_authority()
+        target._states[DEVICE].hems_active = MeasuredValue.absent(
+            ValueValidity.NEVER_RECEIVED
+        )
+        target._states[DEVICE].protection_active = MeasuredValue.absent(
+            ValueValidity.NEVER_RECEIVED
+        )
+
+        result = target.full_charge_maintenance_input(now=NOW, enabled=True)
+
+        self.assertTrue(result.device_ready)
+        self.assertFalse(result.hems_active)
+        self.assertFalse(result.protection_active)
+
     def test_maintenance_input_fails_closed_without_native_state(self):
         target = runtime()
         target._states.clear()

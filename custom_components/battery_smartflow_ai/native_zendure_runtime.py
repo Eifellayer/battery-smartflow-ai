@@ -443,6 +443,7 @@ class NativeZendureRuntime:
         price_window_favorable: bool = False,
         strategic_charge_active: bool = False,
         automation_allowed: bool = True,
+        cheaper_window_ahead: bool = False,
     ) -> FullChargeMaintenanceInput | None:
         """Build one native-only maintenance observation for the core planner."""
 
@@ -483,6 +484,7 @@ class NativeZendureRuntime:
             if device is not None and eligible_for_control
             else None
         )
+        control_state = self._hardware_control_state(target_device_id)
         return FullChargeMaintenanceInput(
             now=now,
             enabled=enabled,
@@ -493,12 +495,20 @@ class NativeZendureRuntime:
                 if _fresh_at(charge_power, now=now)
                 else None
             ),
+            # Eifellayer: readiness follows the fused control state, as the
+            # control path does. The raw HEMS and protection readings are
+            # often never reported directly (ZenSDK has no hemsState), which
+            # kept the maintenance permanently "device_not_ready" and it
+            # never confirmed a single full charge.
             device_ready=bool(
                 eligible_for_control
                 and _fresh_at(online, now=now)
                 and online.value
-                and _fresh_at(protection, now=now)
-                and _fresh_at(hems, now=now)
+                and control_state not in {
+                    DeviceControlState.HEMS_BLOCKED,
+                    DeviceControlState.OFFLINE,
+                    DeviceControlState.UNSUPPORTED,
+                }
             ),
             transport_available=bool(
                 selected_transport is not None
@@ -506,7 +516,10 @@ class NativeZendureRuntime:
                     selected_transport, device_id=target_device_id
                 )
             ),
-            hems_active=bool(_fresh_at(hems, now=now) and hems.value),
+            hems_active=bool(
+                control_state is DeviceControlState.HEMS_BLOCKED
+                or (_fresh_at(hems, now=now) and hems.value)
+            ),
             protection_active=bool(
                 _fresh_at(protection, now=now) and protection.value
             ),
@@ -515,6 +528,7 @@ class NativeZendureRuntime:
             price_window_favorable=price_window_favorable,
             strategic_charge_active=strategic_charge_active,
             automation_allowed=automation_allowed,
+            cheaper_window_ahead=cheaper_window_ahead,
         )
 
     def consume_control_baseline(self) -> tuple[str, int, int] | None:

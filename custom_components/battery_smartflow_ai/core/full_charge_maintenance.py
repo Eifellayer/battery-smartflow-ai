@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 
 DEFAULT_INTERVAL_DAYS = 30
@@ -142,6 +142,10 @@ class FullChargeMaintenanceInput:
     strategic_charge_active: bool = False
     native_full_state_confirmed: bool = False
     automation_allowed: bool = True
+    # Eifellayer: a cheaper window for the full charge lies ahead in the known
+    # price forecast, so an overdue maintenance waits for it instead of
+    # charging immediately at whatever the current price is.
+    cheaper_window_ahead: bool = False
 
     def __post_init__(self) -> None:
         if self.now.tzinfo is None:
@@ -239,7 +243,11 @@ class FullChargeMaintenancePlanner:
                 block_reason=MaintenanceBlockReason.NOT_ENABLED,
             )
         window = _select_window(data)
-        if window is MaintenanceWindow.NONE and next_due is not None:
+        if (
+            window is MaintenanceWindow.NONE
+            and next_due is not None
+            and not data.cheaper_window_ahead
+        ):
             if now >= next_due + self._max_postpone:
                 window = MaintenanceWindow.OVERDUE_DEADLINE
         if window is MaintenanceWindow.NONE:
@@ -301,6 +309,72 @@ def _select_window(data: FullChargeMaintenanceInput) -> MaintenanceWindow:
     if data.strategic_charge_active:
         return MaintenanceWindow.EXISTING_STRATEGIC_CHARGE
     return MaintenanceWindow.NONE
+
+
+def cheapest_full_charge_window(
+    points: Sequence[Any],
+    now: datetime,
+    *,
+    soc_pct: float,
+    capacity_kwh: float,
+    max_charge_w: float,
+    charge_efficiency: float = 0.9,
+    taper_margin: float = 1.25,
+) -> tuple[datetime, datetime] | None:
+    """Return the cheapest contiguous price window that can fill the battery.
+
+    Eifellayer: a maintenance full charge is paid for at grid prices, so it is
+    placed where the known forecast is cheapest on average for the time the
+    charge needs (with a margin for the slower last percent). The window may
+    start now; it never starts in the past. ``None`` means there is no usable
+    forecast or the battery cannot be filled within it.
+    """
+
+    if (
+        capacity_kwh <= 0.0
+        or max_charge_w <= 0.0
+        or not 0.0 <= soc_pct < FULL_SOC_PCT
+    ):
+        return None
+    missing_kwh = capacity_kwh * (FULL_SOC_PCT - soc_pct) / 100.0
+    need = timedelta(
+        hours=max(
+            0.25,
+            missing_kwh / (max_charge_w / 1000.0 * charge_efficiency) * taper_margin,
+        )
+    )
+    now_utc = now.astimezone(timezone.utc)
+    slots = sorted(
+        (
+            point.start.astimezone(timezone.utc),
+            point.end.astimezone(timezone.utc),
+            float(point.price),
+        )
+        for point in points
+        if point.end.astimezone(timezone.utc) > now_utc
+    )
+    best: tuple[float, datetime, datetime] | None = None
+    for first in range(len(slots)):
+        start = max(slots[first][0], now_utc)
+        covered = timedelta(0)
+        cost = 0.0
+        previous_end = start
+        for start_i, end_i, price in slots[first:]:
+            if start_i > previous_end:
+                break  # gap in the forecast
+            piece_start = max(start_i, start)
+            piece = min(end_i - piece_start, need - covered)
+            cost += price * piece.total_seconds()
+            covered += piece
+            previous_end = end_i
+            if covered >= need:
+                average = cost / need.total_seconds()
+                if best is None or average < best[0] - 1e-9:
+                    best = (average, start, piece_start + piece)
+                break
+    if best is None:
+        return None
+    return best[1], best[2]
 
 
 def _format_time(value: datetime | None) -> str | None:
