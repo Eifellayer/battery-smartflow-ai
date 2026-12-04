@@ -3324,6 +3324,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_now: float | None,
         effective_discharge_threshold: float | None,
         very_expensive_threshold: float | None,
+        acceptable_charge_price_per_kwh: float | None = None,
     ) -> bool:
         """Return whether a strategic AC charge conflicts with discharge economics.
 
@@ -3350,6 +3351,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             effective_discharge_threshold=effective_discharge_threshold,
             very_expensive_threshold=very_expensive_threshold,
             tolerance=float(self.price_comparison_tolerance),
+            acceptable_charge_price_per_kwh=acceptable_charge_price_per_kwh,
         )
 
 
@@ -3449,6 +3451,11 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             price_now=price_now,
             effective_discharge_threshold=effective_discharge_threshold,
             very_expensive_threshold=very_expensive_threshold,
+            acceptable_charge_price_per_kwh=(
+                commit.acceptable_price_per_kwh
+                if str(commit.commit_type or "") == "learned"
+                else None
+            ),
         ):
             return "price_condition_lost"
             
@@ -3996,6 +4003,11 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             price_now=price_now,
             effective_discharge_threshold=effective_discharge_threshold,
             very_expensive_threshold=very_expensive_threshold,
+            acceptable_charge_price_per_kwh=(
+                learned_acceptable_price
+                if reason.startswith("learned_charge_window_")
+                else None
+            ),
         ):
             self._persist["charge_commit_abort_reason"] = (
                 "price_condition_lost"
