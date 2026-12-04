@@ -1372,6 +1372,19 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         field = "max_charge_w" if setting == SETTING_MAX_CHARGE else "max_discharge_w"
         total = 0.0
         for member in members:
+            if field == "max_charge_w":
+                # Upstream c7ad0f8: a full member cannot take charge power, so
+                # its limit must not inflate the group charge ceiling.
+                member_soc = _to_float(limits[member].get("soc_pct"), None)
+                member_maximum = _to_float(
+                    limits[member].get("maximum_soc_pct"), maximum_soc_pct
+                )
+                if (
+                    member_soc is not None
+                    and member_maximum is not None
+                    and member_soc >= member_maximum
+                ):
+                    continue
             limit = _to_float(limits[member].get(field), 0.0)
             if limit is None or not math.isfinite(limit):
                 return None
@@ -10596,6 +10609,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 previous=self._get_command_effectiveness_state(),
                 config=self._command_effectiveness_config,
+                check_input_underperformance=bool(
+                    in_w <= float(max_ac_input) + 0.5
+                ),
             )
             self._store_command_effectiveness_result(
                 command_effectiveness_result

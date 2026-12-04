@@ -729,3 +729,34 @@ def test_energy_ledger_counts_all_systems_of_a_group() -> None:
     # Single system: the selected device stays the source.
     assert _ledger_battery_power("native", 0, 999, 10, 120) == (10.0, 120.0)
     assert _ledger_battery_power(None, None, None, None, None) == (0.0, 0.0)
+
+
+def test_group_charge_ceiling_excludes_members_at_maximum_soc() -> None:
+    coordinator = ZendureSmartFlowCoordinator.__new__(ZendureSmartFlowCoordinator)
+    coordinator.entry = SimpleNamespace(options={
+        "battery_groups": {"version": 1, "groups": {
+            "home": {
+                "name": "Home",
+                "members": ["sf800-a", "sf800-b", "sf2400"],
+                "control_enabled": True,
+            },
+        }},
+    })
+    snapshots = [
+        {"device_id": "sf800-a", "soc_pct": 100, "maximum_soc_pct": 100, "max_charge_w": 1000},
+        {"device_id": "sf800-b", "soc_pct": 100, "maximum_soc_pct": 100, "max_charge_w": 1000},
+        {"device_id": "sf2400", "soc_pct": 81, "maximum_soc_pct": 100, "max_charge_w": 2400},
+    ]
+    runtime = SimpleNamespace(
+        control_enabled=True,
+        selected_device_id="sf2400",
+        shadow_allocation_snapshots=lambda **_kwargs: snapshots,
+    )
+
+    assert coordinator._native_group_power_limit_w(
+        runtime,
+        setting=SETTING_MAX_CHARGE,
+        selected_hardware_limit_w=2400,
+        reserve_soc_pct=5,
+        maximum_soc_pct=100,
+    ) == 2400
