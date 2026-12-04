@@ -71,6 +71,7 @@ from custom_components.battery_smartflow_ai.coordinator import (
     _charge_price_opportunities,
     _discharge_price_plan,
     _group_power_display,
+    _native_battery_power_sample,
     _native_battery_power_totals,
     _native_battery_power_partial_totals,
     _ledger_battery_power,
@@ -605,6 +606,27 @@ def test_group_handover_uses_ac_power_when_solar_keeps_charging() -> None:
         assert still.reason == "group_control_handover_waiting_for_zero"
 
     asyncio.run(run())
+
+
+def test_native_power_uses_discharge_when_inactive_charge_is_stale() -> None:
+    state = _device_state(None, 750.0)
+    assert _native_battery_power_sample(
+        state.charge_power_w, state.discharge_power_w
+    ) == (0.0, 750.0)
+
+
+def test_native_power_uses_charge_when_inactive_discharge_is_stale() -> None:
+    state = _device_state(800.0, None)
+    assert _native_battery_power_sample(
+        state.charge_power_w, state.discharge_power_w
+    ) == (800.0, 0.0)
+
+
+def test_native_power_requires_valid_direction_when_both_are_idle_or_stale() -> None:
+    state = _device_state(0.0, None)
+    assert _native_battery_power_sample(
+        state.charge_power_w, state.discharge_power_w
+    ) is None
 
 
 def test_native_cell_voltage_measurements_include_all_systems_when_protection_off() -> None:
