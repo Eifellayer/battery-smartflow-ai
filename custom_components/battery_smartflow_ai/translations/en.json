@@ -1578,6 +1578,10 @@
       "economics_daily_battery_benefit": {
         "name": "Balance today – Battery benefit"
       },
+      "economics_daily_realized_benefit": {"name": "Balance today – Battery profit"},
+      "economics_total_realized_benefit": {"name": "Balance since start – Battery profit"},
+      "economics_total_stored_energy_cost": {"name": "Balance since start – Purchase value in battery"},
+      "economics_total_stored_energy_kwh": {"name": "Energy since start – Usable energy in battery"},
       "economics_daily_native_pv_self_consumption_value": {
         "name": "Balance today – Native PV self-consumption value"
       },

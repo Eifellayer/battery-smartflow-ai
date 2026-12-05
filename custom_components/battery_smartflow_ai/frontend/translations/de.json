@@ -666,5 +666,10 @@
   "group_members_heading": "Speicher in der Gruppe",
   "controls_feed_in_warning": "Hinweis: Du bist selbst dafür verantwortlich, dass die eingestellte Abgabe- und Einspeiseleistung die Regeln an deinem Netzanschluss einhält (in Deutschland z. B. 800 VA für Steckersolargeräte). Die Integration prüft das nicht. Nutzung auf eigene Gefahr.",
   "benefit_projection": "Voraussichtlich bis Tagesende",
-  "benefit_projection_help": "Schätzung aus dem aktuellen Kostenplan: geplante Entladung bis Mitternacht minus geplantes Netzladen."
+  "benefit_projection_help": "Schätzung aus dem aktuellen Kostenplan bis Mitternacht.",
+  "realized_benefit_today": "Akku-Gewinn heute",
+  "cash_balance_today": "Kassenbilanz heute (inkl. Ladung für später)",
+  "stored_energy_now": "Jetzt im Akku (nutzbar · Einkaufswert)",
+  "economics_realized_help": "Was der Akku heute verdient hat: Wert des entladenen Stroms minus das, was genau dieser Strom beim Laden gekostet hat. Strom, der noch im Akku steckt, zählt erst, wenn er genutzt wird.",
+  "economics_realized_formula": "Akku-Gewinn = vermiedene Netzbezugskosten − Einkaufswert der entladenen Energie (inkl. Ladeverlust)."
 }

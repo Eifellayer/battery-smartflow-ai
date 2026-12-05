@@ -10,6 +10,10 @@ from typing import Any, Mapping
 from .market_price.models import MarketPrice, MarketPriceDirection
 from .economic_efficiency import economic_efficiency_pct
 
+# Eifellayer: measured AC round-trip efficiency of the battery systems. Charged
+# energy enters the cost pool as the share that can come back out.
+STORAGE_ROUND_TRIP_EFFICIENCY = 0.88
+
 
 @dataclass(frozen=True, slots=True)
 class EconomicEnergyFlows:
@@ -373,6 +377,11 @@ class EconomicsSnapshot:
     average_export_price: float | None
     average_battery_discharge_value: float | None
     average_native_pv_to_home_return: float | None
+    # Eifellayer: value earned on discharged energy minus what exactly that
+    # energy cost to charge (moving average cost of the stored energy).
+    realized_benefit: float = 0.0
+    stored_energy_kwh: float = 0.0
+    stored_energy_cost: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         """Return stable result data without adding calculation logic to sensors."""
@@ -394,6 +403,7 @@ class _EconomicsTotals:
     battery_benefit: float = 0.0
     native_pv_to_home_kwh: float = 0.0
     native_pv_self_consumption_value: float = 0.0
+    realized_benefit: float = 0.0
 
 
 class EconomicsEngine:
@@ -411,6 +421,9 @@ class EconomicsEngine:
         self._currency = normalized_currency
         self._daily = _EconomicsTotals()
         self._total = _EconomicsTotals()
+        self._pool_kwh = 0.0
+        self._pool_cost = 0.0
+        self._last_unit_cost = 0.0
 
     @property
     def currency(self) -> str:
@@ -515,6 +528,9 @@ class EconomicsEngine:
         """
 
         daily = daily_flows if daily_flows is not None else flows
+        self._realize(
+            flows, daily, import_price=import_price, export_price=export_price
+        )
         self._record_battery_value_totals(
             self._daily,
             daily,
@@ -528,6 +544,68 @@ class EconomicsEngine:
             export_price=export_price,
         )
 
+    def _realize(
+        self,
+        flows: EconomicEnergyFlows,
+        daily: EconomicEnergyFlows,
+        *,
+        import_price: MarketPrice,
+        export_price: MarketPrice,
+    ) -> None:
+        """Move charged energy into the cost pool and book realized margin."""
+
+        import_value = self._price(
+            import_price,
+            MarketPriceDirection.IMPORT,
+            required=bool(
+                flows.grid_to_battery_kwh
+                or flows.battery_to_home_kwh
+                or daily.battery_to_home_kwh
+            ),
+        )
+        export_value = self._price(
+            export_price,
+            MarketPriceDirection.EXPORT,
+            required=bool(
+                flows.pv_to_battery_kwh
+                or flows.battery_to_grid_kwh
+                or daily.battery_to_grid_kwh
+            ),
+        )
+        charged_kwh = flows.grid_to_battery_kwh + flows.pv_to_battery_kwh
+        charged_cost = (
+            flows.grid_to_battery_kwh * import_value
+            + flows.pv_to_battery_kwh * export_value
+        )
+        if charged_kwh > 0.0:
+            self._pool_kwh += charged_kwh * STORAGE_ROUND_TRIP_EFFICIENCY
+            self._pool_cost += charged_cost
+        unit_cost = (
+            self._pool_cost / self._pool_kwh
+            if self._pool_kwh > 1e-6
+            else self._last_unit_cost
+        )
+        self._last_unit_cost = unit_cost
+
+        def margin(item: EconomicEnergyFlows) -> float:
+            value = (
+                item.battery_to_home_kwh * import_value
+                + item.battery_to_grid_kwh * export_value
+            )
+            used = item.battery_to_home_kwh + item.battery_to_grid_kwh
+            return value - used * unit_cost
+
+        discharged_kwh = flows.battery_to_home_kwh + flows.battery_to_grid_kwh
+        if discharged_kwh > 0.0:
+            used_kwh = min(discharged_kwh, self._pool_kwh)
+            self._pool_kwh = max(0.0, self._pool_kwh - used_kwh)
+            self._pool_cost = max(0.0, self._pool_cost - used_kwh * unit_cost)
+            if self._pool_kwh <= 1e-6:
+                self._pool_kwh = 0.0
+                self._pool_cost = 0.0
+        self._total.realized_benefit += margin(flows)
+        self._daily.realized_benefit += margin(daily)
+
     def to_state(self) -> dict[str, Any]:
         """Serialize daily and lifetime monetary totals."""
 
@@ -536,6 +614,11 @@ class EconomicsEngine:
             "currency": self._currency,
             "daily": self._totals_to_state(self._daily),
             "total": self._totals_to_state(self._total),
+            "pool": {
+                "kwh": self._pool_kwh,
+                "cost": self._pool_cost,
+                "last_unit_cost": self._last_unit_cost,
+            },
         }
 
     @classmethod
@@ -557,6 +640,7 @@ class EconomicsEngine:
         try:
             engine._daily = cls._totals_from_state(raw.get("daily"))
             engine._total = cls._totals_from_state(raw.get("total"))
+            engine._restore_pool(raw.get("pool"))
         except (TypeError, ValueError):
             return cls(currency=currency)
         return engine
@@ -650,6 +734,9 @@ class EconomicsEngine:
                 totals.native_pv_self_consumption_value,
                 totals.native_pv_to_home_kwh,
             ),
+            realized_benefit=totals.realized_benefit,
+            stored_energy_kwh=self._pool_kwh,
+            stored_energy_cost=self._pool_cost,
         )
 
     @staticmethod
@@ -727,6 +814,38 @@ class EconomicsEngine:
             - grid_charge_cost
             - pv_opportunity_cost
             + battery_export_value
+        )
+
+    def _restore_pool(self, raw: Any) -> None:
+        """Restore the cost pool, or seed it once from today's charging."""
+
+        if isinstance(raw, Mapping):
+            kwh = float(raw.get("kwh", 0.0))
+            cost = float(raw.get("cost", 0.0))
+            last = float(raw.get("last_unit_cost", 0.0))
+            if all(isfinite(value) and value >= 0.0 for value in (kwh, cost, last)):
+                self._pool_kwh, self._pool_cost, self._last_unit_cost = kwh, cost, last
+            return
+        # First start with this version: today's charged energy is assumed to
+        # be what is still stored, so today's balance is valued fairly.
+        daily = self._daily
+        charged_kwh = (
+            daily.grid_charge_kwh + daily.pv_charge_kwh
+        ) * STORAGE_ROUND_TRIP_EFFICIENCY
+        charged_cost = daily.grid_charge_cost + daily.pv_opportunity_cost
+        if charged_kwh <= 1e-6:
+            return
+        unit_cost = charged_cost / charged_kwh
+        used = min(charged_kwh, daily.battery_discharge_kwh)
+        self._pool_kwh = charged_kwh - used
+        self._pool_cost = max(0.0, charged_cost - used * unit_cost)
+        self._last_unit_cost = unit_cost
+        realized_today = (
+            daily.battery_discharge_value - daily.battery_discharge_kwh * unit_cost
+        )
+        self._daily.realized_benefit = realized_today
+        self._total.realized_benefit = self._total.battery_benefit + (
+            realized_today - daily.battery_benefit
         )
 
     @staticmethod

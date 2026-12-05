@@ -1065,7 +1065,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
       </section>` : ""}`;
   }
 
-  _benefitProjection(benefit, benefitNumber) {
+  _benefitProjection(benefit, benefitNumber, unitCost) {
     // Eifellayer: expected battery balance at midnight from the cost plan:
     // planned discharge adds avoided import cost, planned grid charging adds cost.
     if (benefitNumber === null) return "";
@@ -1090,7 +1090,12 @@ class BatterySmartFlowDashboard extends HTMLElement {
       if (to <= from) return total;
       return total + energy * ((to - from) / (stop - start)) * price;
     }, 0);
-    const projected = benefitNumber + sum(forecast.discharge_windows) - sum(forecast.charge_windows);
+    // Realized view: discharge earns price minus the stored energy's cost;
+    // charging only moves money into the battery. Cash view: as before.
+    const dischargeEnergy = (forecast.discharge_windows || []).map((window) => ({ ...window, price: 1 }));
+    const projected = unitCost === undefined
+      ? benefitNumber + sum(forecast.discharge_windows) - sum(forecast.charge_windows)
+      : benefitNumber + sum(forecast.discharge_windows) - (unitCost === null ? 0 : sum(dischargeEnergy) * unitCost);
     const unit = benefit?.attributes?.unit_of_measurement || "€";
     const locale = this._hass?.locale?.language;
     const text = `${projected >= 0 ? "+" : ""}${projected.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit === "EUR" ? "€" : unit}`;
@@ -1115,9 +1120,25 @@ class BatterySmartFlowDashboard extends HTMLElement {
       ["export_revenue", ["economics_daily_export_revenue", "export revenue", "einspeiseerlös"], "economics_export_help", { optional: true, sourceKeys: ["pv", "native_pv"] }],
       ["self_consumption_value", ["economics_daily_native_pv_self_consumption_value", "native pv self-consumption value", "wert native pv eigenverbrauch"], "economics_self_use_help", { optional: true, sourceKeys: ["native_pv"] }],
     ].map(([title, terms, help, options = {}]) => this._economicsMetric(entities, this._t(title), terms, this._t(help), options)).join("");
-    const benefitTerms = ["economics_daily_battery_benefit", "battery benefit today", "bilanz heute batterie-nutzen"];
-    const benefit = this._find(entities, benefitTerms);
+    const cashTerms = ["economics_daily_battery_benefit", "battery benefit today", "bilanz heute batterie-nutzen"];
+    const realizedTerms = ["economics_daily_realized_benefit"];
+    const realized = this._find(entities, realizedTerms);
+    const realizedAvailable = this._economicsNumber(realized) !== null;
+    // Eifellayer: the headline is the realized profit; the cash view books
+    // tonight's charging today although the energy is used later.
+    const benefitTerms = realizedAvailable ? realizedTerms : cashTerms;
+    const benefit = realizedAvailable ? realized : this._find(entities, cashTerms);
     const benefitNumber = this._economicsNumber(benefit);
+    const storedKwh = this._economicsNumber(this._find(entities, ["economics_total_stored_energy_kwh"]));
+    const storedCost = this._economicsNumber(this._find(entities, ["economics_total_stored_energy_cost"]));
+    const unitCost = storedKwh && storedKwh > 0.01 && storedCost !== null ? storedCost / storedKwh : null;
+    const locale = this._hass?.locale?.language;
+    const money = (value) => `${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    const cashEntity = this._find(entities, cashTerms);
+    const cashNumber = this._economicsNumber(cashEntity);
+    const realizedExtras = realizedAvailable ? `<div class="realized-extras">${
+      cashNumber === null ? "" : `<p><span>${this._escape(this._t("cash_balance_today"))}</span><strong>${this._escape(money(cashNumber))}</strong></p>`}${
+      storedKwh === null ? "" : `<p><span>${this._escape(this._t("stored_energy_now"))}</span><strong>${this._escape(`${storedKwh.toLocaleString(locale, { maximumFractionDigits: 2 })} kWh${storedCost !== null && storedKwh > 0.01 ? ` · ${money(storedCost)}` : ""}`)}</strong></p>`}</div>` : "";
     const benefitTone = benefitNumber === null ? "neutral" : benefitNumber > 0 ? "positive" : benefitNumber < 0 ? "negative" : "neutral";
     const efficiencyTerms = ["economics_total_economic_efficiency_pct", "economic efficiency", "wirtschaftlichkeit"];
     const efficiency = this._find(entities, efficiencyTerms);
@@ -1134,7 +1155,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
     return `
       <section class="section economics-intro"><div class="section-head"><h2>${this._escape(this._t("economics"))}</h2><small>${this._escape(this._t("ledger_based"))}</small></div><p>${this._escape(this._t("economics_intro"))}</p></section>
       <section class="section economics-price-section"><div class="section-head"><h2>${this._escape(this._t("economics_price_position"))}</h2><small>${this._escape(this._t("economics_price_scale"))}</small></div><p class="economics-section-help">${this._escape(this._t("economics_price_position_help"))}</p>${this._economicsPriceRuler(entities)}</section>
-      <section class="section economics-balance-section"><div class="section-head"><h2>${this._escape(this._t("economics_daily_balance"))}</h2><small>${this._escape(this._t("daily_costs"))}</small></div><div class="economics-balance-grid"><div class="economics-balance-copy"><p class="economics-section-help">${this._escape(this._t("economics_daily_balance_help"))}</p><div class="economics-benefit ${benefitTone}">${this._reading(entities, this._t("battery_benefit"), benefitTerms)}</div>${this._benefitProjection(benefit, benefitNumber)}<p class="economics-formula">${this._escape(this._t("economics_daily_formula"))}</p></div><div class="economics-contributions">${contributionRows}</div></div></section>
+      <section class="section economics-balance-section"><div class="section-head"><h2>${this._escape(this._t("economics_daily_balance"))}</h2><small>${this._escape(this._t("daily_costs"))}</small></div><div class="economics-balance-grid"><div class="economics-balance-copy"><p class="economics-section-help">${this._escape(this._t(realizedAvailable ? "economics_realized_help" : "economics_daily_balance_help"))}</p><div class="economics-benefit ${benefitTone}">${this._reading(entities, this._t(realizedAvailable ? "realized_benefit_today" : "battery_benefit"), benefitTerms)}</div>${this._benefitProjection(benefit, benefitNumber, realizedAvailable ? unitCost : undefined)}${realizedExtras}<p class="economics-formula">${this._escape(this._t(realizedAvailable ? "economics_realized_formula" : "economics_daily_formula"))}</p></div><div class="economics-contributions">${contributionRows}</div></div></section>
       <section class="section"><div class="section-head"><h2>${this._escape(this._t("economics_what_counts"))}</h2><small>${this._escape(this._t("daily_costs"))}</small></div><div class="economics-ledger">${dailyRows}</div></section>
       <section class="section"><div class="section-head"><h2>${this._escape(this._t("economics_actual_prices"))}</h2><small>${this._escape(this._t("ledger_based"))}</small></div><p class="economics-section-help">${this._escape(this._t("economics_comparison_help"))}</p><div class="economics-average-grid"><article class="economics-average-card charge"><h3>${this._escape(this._t("economics_charge_value"))}</h3><p>${this._escape(this._t("economics_charge_help"))}</p>${this._reading(entities, this._t("blended_charge_price"), chargeTerms)}</article><article class="economics-average-card discharge"><h3>${this._escape(this._t("economics_discharge_value"))}</h3><p>${this._escape(this._t("economics_discharge_help"))}</p>${this._reading(entities, this._t("discharge_value"), dischargeTerms)}</article></div><h3 class="economics-compare-title">${this._escape(this._t("economics_comparison"))}</h3>${this._economicsCompare(entities, chargeTerms, dischargeTerms)}<div class="economics-secondary-values">${this._reading(entities, this._t("grid_charge_price"), ["economics_average_grid_charge_price", "avg. grid charging price", "ø netzladepreis"])}${this._optionalReading(entities, this._t("pv_opportunity_value"), ["economics_average_pv_opportunity_value", "avg. pv opportunity value", "ø pv-opportunitätswert"], ["pv", "native_pv"])}${this._optionalReading(entities, this._t("export_price"), ["economics_average_export_price", "avg. export price", "ø einspeisepreis"], ["pv", "native_pv"])}${this._optionalReading(entities, this._t("native_pv_return"), ["economics_average_native_pv_to_home_return", "avg. pv to home return", "ø wert native pv direkt ins haus"], ["native_pv"])}</div><div class="economics-efficiency"><div>${this._reading(entities, this._t("efficiency"), efficiencyTerms)}<p>${this._escape(this._t("economics_efficiency_help"))}</p></div></div><p class="explain">${this._escape(this._t("blended_explain"))}</p></section>
       <section class="section"><div class="section-head"><h2>${this._escape(this._t("economics_planning"))}</h2><small>${this._escape(this._t("price_context"))}</small></div>${commitActive ? `<p class="economics-section-help">${this._escape(this._t(activeCommitNote))}</p>` : ""}<div class="reading-grid economics-planning-grid">${planRows}</div></section>`;
@@ -3763,6 +3784,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
         .alloc-reasons{display:block;margin-top:6px;color:#aeb8c1;font-size:12px;line-height:1.4}
         .feed-in-warning{margin:0 0 14px;padding:10px 14px;border:1px solid #6e5534;border-left:4px solid #f0c34e;border-radius:9px;background:#322a1c;color:#f4d78b;font-size:13px;line-height:1.5}
         .benefit-projection{display:grid;gap:2px;margin:10px 0 0;padding:10px 14px;border:1px dashed #3a434a;border-radius:10px;background:#20262b}.benefit-projection span{color:var(--muted);font-size:12px}.benefit-projection strong{font-size:20px;font-variant-numeric:tabular-nums}.benefit-projection.positive strong{color:#8fe0a8}.benefit-projection.negative strong{color:#f2aaaa}.benefit-projection small{color:#8f9aa3;font-size:11px}
+        .realized-extras{display:grid;gap:4px;margin:10px 0 0}.realized-extras p{display:flex;justify-content:space-between;gap:10px;margin:0;color:var(--muted);font-size:13px}.realized-extras strong{color:#d3d9dd;font-variant-numeric:tabular-nums}
       </style>
       <main class="shell">
         <header><div><h1>Battery SmartFlow AI</h1><p class="sub">${this._escape(this._t("subtitle"))}</p><small class="versionline">${this._escape(this._t("version"))} ${this._escape(this._panel?.config?.integration_version || "—")} · ${this._escape(this._t("dashboard_version"))} ${this._escape(this._panel?.config?.dashboard_version || "—")}</small><a class="home-link" href="/" data-home>← ${this._escape(this._t("home_assistant"))}</a></div><div class="badge">● ${this._escape(this._t("live"))} ${this._escape(updated)}</div></header>

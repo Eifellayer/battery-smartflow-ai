@@ -573,5 +573,10 @@
   "group_members_heading": "Accu's in deze groep",
   "controls_feed_in_warning": "Let op: je bent zelf verantwoordelijk dat het ingestelde afgifte- en terugleververmogen voldoet aan de regels voor je netaansluiting (in Duitsland bijvoorbeeld 800 VA voor stekkerzonnepanelen). De integratie controleert dit niet. Gebruik op eigen risico.",
   "benefit_projection": "Verwacht aan het eind van de dag",
-  "benefit_projection_help": "Schatting uit het huidige kostenplan: geplande ontlading tot middernacht min gepland laden uit het net."
+  "benefit_projection_help": "Schatting uit het huidige kostenplan tot middernacht.",
+  "realized_benefit_today": "Accuwinst vandaag",
+  "cash_balance_today": "Kasbalans vandaag (incl. laden voor later)",
+  "stored_energy_now": "Nu opgeslagen (bruikbaar · inkoopwaarde)",
+  "economics_realized_help": "Wat de accu vandaag verdiende: waarde van de ontladen energie min wat precies die energie bij het laden kostte. Energie die nog in de accu zit telt pas mee als ze gebruikt wordt.",
+  "economics_realized_formula": "Accuwinst = vermeden netafnamekosten − inkoopwaarde van de ontladen energie (incl. laadverlies)."
 }

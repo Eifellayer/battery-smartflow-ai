@@ -141,6 +141,8 @@ ECONOMICS_MONETARY_SENSOR_KEYS = frozenset(
         "avoided_grid_import_cost",
         "battery_benefit",
         "native_pv_self_consumption_value",
+        "realized_benefit",
+        "stored_energy_cost",
     )
 )
 
@@ -1378,6 +1380,43 @@ _SENSOR_DESCRIPTIONS: tuple[ZendureSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.TOTAL,
         icon="mdi:battery-check-outline",
+        economics_device=True,
+    ),
+    ZendureSensorEntityDescription(
+        key="economics_daily_realized_benefit",
+        translation_key="economics_daily_realized_benefit",
+        runtime_key="economics_daily_realized_benefit",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:cash-plus",
+        economics_device=True,
+    ),
+    ZendureSensorEntityDescription(
+        key="economics_total_realized_benefit",
+        translation_key="economics_total_realized_benefit",
+        runtime_key="economics_total_realized_benefit",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:cash-plus",
+        economics_device=True,
+    ),
+    ZendureSensorEntityDescription(
+        key="economics_total_stored_energy_cost",
+        translation_key="economics_total_stored_energy_cost",
+        runtime_key="economics_total_stored_energy_cost",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:battery-heart-variant",
+        economics_device=True,
+    ),
+    ZendureSensorEntityDescription(
+        key="economics_total_stored_energy_kwh",
+        translation_key="economics_total_stored_energy_kwh",
+        runtime_key="economics_total_stored_energy_kwh",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:battery-heart-variant",
         economics_device=True,
     ),
     ZendureSensorEntityDescription(
