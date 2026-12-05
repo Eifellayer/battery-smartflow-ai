@@ -589,5 +589,7 @@
   "shadow_of_limit": "sur",
   "shadow_preferred_mark": "préféré jusqu’à",
   "group_members_heading": "Batteries du groupe",
-  "controls_feed_in_warning": "Remarque : vous êtes responsable de vérifier que la puissance de sortie et d'injection configurée respecte les règles de votre raccordement au réseau (en Allemagne, par exemple 800 VA pour les appareils solaires enfichables). L'intégration ne le vérifie pas. Utilisation à vos propres risques."
+  "controls_feed_in_warning": "Remarque : vous êtes responsable de vérifier que la puissance de sortie et d'injection configurée respecte les règles de votre raccordement au réseau (en Allemagne, par exemple 800 VA pour les appareils solaires enfichables). L'intégration ne le vérifie pas. Utilisation à vos propres risques.",
+  "benefit_projection": "Prévu en fin de journée",
+  "benefit_projection_help": "Estimation d’après le plan de coûts actuel : décharge prévue jusqu’à minuit moins la charge réseau prévue."
 }

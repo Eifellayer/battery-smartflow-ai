@@ -1163,6 +1163,37 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             held["_member_limits_w"] = dict(cached_limits)
         return held, cached_power
 
+    def _group_discharge_soc(
+        self, runtime: Any, selected_soc: float, soc_min: float,
+    ) -> tuple[float, str | None]:
+        """Return the highest SoC of an enabled group member and its id.
+
+        Without an active group this is the selected device's SoC. Members
+        without a fresh, valid SoC reading are ignored.
+        """
+
+        selected_id = getattr(runtime, "selected_device_id", None)
+        if not isinstance(selected_id, str):
+            return selected_soc, None
+        members = enabled_group_members(
+            self.entry.options.get(CONF_BATTERY_GROUPS), selected_id
+        )
+        if len(members) < 2:
+            return selected_soc, selected_id
+        try:
+            states = runtime.fresh_device_state_map()
+        except (AttributeError, TypeError, ValueError):
+            return selected_soc, selected_id
+        best_soc, best_id = selected_soc, selected_id
+        for member in members:
+            reading = getattr(states.get(member), "soc_pct", None)
+            value = _to_float(reading.value) if reading is not None and reading.valid else None
+            if value is None or not math.isfinite(value) or not 0.0 <= value <= 100.0:
+                continue
+            if value > best_soc:
+                best_soc, best_id = value, member
+        return best_soc, best_id
+
     def _native_group_pv_power(
         self, runtime: Any, selected_pv_w: float | None,
     ) -> float | None:
@@ -8369,6 +8400,14 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._persist["cell_voltage_status"] = cell_voltage_status
             self._persist["cell_voltage_soc_plausibility"] = cell_voltage_soc_plausibility
 
+            discharge_soc, discharge_soc_device = self._group_discharge_soc(
+                native_runtime, float(soc), float(soc_min)
+            )
+            if discharge_soc_device is not None and discharge_soc_device != selected_native_id:
+                # The member that delivers the power decides the voltage gate.
+                selected_cell_voltage = cell_voltage_by_device.get(
+                    discharge_soc_device, selected_cell_voltage
+                )
             cell_voltage_discharge_blocked = self._update_cell_voltage_discharge_hysteresis(
                 selected_cell_voltage
             )
@@ -8380,9 +8419,18 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
             discharge_blocked_by_soc_min = self._update_discharge_resume_hysteresis(
-                soc=float(soc),
+                soc=float(discharge_soc),
                 soc_min=float(soc_min),
                 resume_margin=float(resume_margin),
+            )
+            self._persist["group_discharge_soc"] = round(float(discharge_soc), 1)
+            self._persist["group_discharge_soc_device"] = discharge_soc_device
+            # In a group, an empty selected device must not stop another
+            # member that still holds energy (its own BMS limit applies there).
+            group_member_can_discharge = bool(
+                discharge_soc_device is not None
+                and discharge_soc_device != selected_native_id
+                and float(discharge_soc) > float(soc_min)
             )
 
             (
@@ -8583,6 +8631,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ctx = RuntimeSnapshot(
                 now=now,
                 soc=soc,
+                discharge_soc=float(discharge_soc),
                 soc_min=float(soc_min),
                 soc_max=float(soc_max),
                 emergency_soc=float(emergency_soc),
@@ -9057,6 +9106,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and decision.ac_mode == "output"
                 and float(decision.discharge_w or 0.0) > 0
                 and not native_pv_passthrough_selected
+                and not group_member_can_discharge
             ):
                 decision.discharge_w = 0.0
                 decision.action = "idle"
@@ -9218,12 +9268,12 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
                 and active_discharge_output_w > 0.0
-                and float(soc) > float(soc_min)
+                and float(discharge_soc) > float(soc_min)
                 and not bool(discharge_blocked_by_soc_min)
                 and not bool(cell_voltage_discharge_blocked)
                 and not bool(cell_voltage_emergency_active)
                 and float(additional_battery_charge_w or 0.0) <= 50.0
-                and soc_limit != 2
+                and (soc_limit != 2 or group_member_can_discharge)
                 and not discharge_exit_confirmed
             ):
                 hold_discharge_w = max(
@@ -10432,7 +10482,11 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             discharge_allowed_for_regulation = bool(
                 not cell_voltage_discharge_blocked
-                and (soc_limit != 2 or native_pv_passthrough_selected)
+                and (
+                    soc_limit != 2
+                    or native_pv_passthrough_selected
+                    or group_member_can_discharge
+                )
                 and (
                     not discharge_blocked_by_soc_min
                     or low_soc_passthrough_allowed

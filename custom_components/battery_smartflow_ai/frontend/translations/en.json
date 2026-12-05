@@ -648,5 +648,7 @@
   "shadow_of_limit": "of",
   "shadow_preferred_mark": "preferred up to",
   "group_members_heading": "Batteries in this group",
-  "controls_feed_in_warning": "Note: You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk."
+  "controls_feed_in_warning": "Note: You are responsible for making sure that the output and feed-in power you configure complies with the rules for your grid connection (in Germany, for example, 800 VA for plug-in solar devices). The integration does not check this. Use at your own risk.",
+  "benefit_projection": "Expected by end of day",
+  "benefit_projection_help": "Estimate from the current cost plan: planned discharge until midnight minus planned grid charging."
 }

@@ -2635,7 +2635,9 @@ class DecisionEngine:
                     economic_power <= -1
                     and not ctx.discharge_blocked_by_soc_min
                     and not ctx.cell_voltage_discharge_blocked
-                    and ctx.soc > ctx.soc_min
+                    and (
+                        ctx.discharge_soc if ctx.discharge_soc is not None else ctx.soc
+                    ) > ctx.soc_min
                     and not self._pv_surplus_blocks_discharge(ctx)
                 ):
                     result = DecisionResult(

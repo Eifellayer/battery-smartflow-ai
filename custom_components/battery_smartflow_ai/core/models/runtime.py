@@ -128,6 +128,10 @@ class RuntimeSnapshot:
     economic_power_w: float | None = None  # Positive grid charge, negative discharge.
     member_grid_charge_spread_pct: float | None = None
     member_grid_charge_blocked: bool = False
+    # Highest SoC of a group member that can discharge. In a battery group the
+    # selected device may be empty while another member is full; discharge
+    # gates must then use the member that will actually deliver the power.
+    discharge_soc: float | None = None
 
     @staticmethod
     def _measured(

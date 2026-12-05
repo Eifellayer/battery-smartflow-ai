@@ -571,5 +571,7 @@
   "shadow_of_limit": "van",
   "shadow_preferred_mark": "voorkeur tot",
   "group_members_heading": "Accu's in deze groep",
-  "controls_feed_in_warning": "Let op: je bent zelf verantwoordelijk dat het ingestelde afgifte- en terugleververmogen voldoet aan de regels voor je netaansluiting (in Duitsland bijvoorbeeld 800 VA voor stekkerzonnepanelen). De integratie controleert dit niet. Gebruik op eigen risico."
+  "controls_feed_in_warning": "Let op: je bent zelf verantwoordelijk dat het ingestelde afgifte- en terugleververmogen voldoet aan de regels voor je netaansluiting (in Duitsland bijvoorbeeld 800 VA voor stekkerzonnepanelen). De integratie controleert dit niet. Gebruik op eigen risico.",
+  "benefit_projection": "Verwacht aan het eind van de dag",
+  "benefit_projection_help": "Schatting uit het huidige kostenplan: geplande ontlading tot middernacht min gepland laden uit het net."
 }
