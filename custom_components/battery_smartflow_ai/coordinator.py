@@ -1263,6 +1263,26 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 windows[device_id] = window
         return windows
 
+    def _stable_maintenance_window(
+        self,
+        system_id: str,
+        window: tuple[datetime, datetime] | None,
+        now: datetime,
+    ) -> tuple[datetime, datetime] | None:
+        """Keep the last cheapest window while a reading is briefly missing."""
+
+        cache = getattr(self, "_maintenance_window_cache", None)
+        if cache is None:
+            cache = self._maintenance_window_cache = {}
+        if window is not None:
+            cache[system_id] = window
+            return window
+        cached = cache.get(system_id)
+        if cached is not None and now < cached[1]:
+            return cached
+        cache.pop(system_id, None)
+        return None
+
     def _group_peak_reserve_members(
         self,
         members: Sequence[str],
@@ -1744,6 +1764,22 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         if not dispatch_active:
             return summary, None
+        # Eifellayer: planned grid charging per member, for the full-charge
+        # maintenance. It must follow this plan instead of its own price rule.
+        member_windows: dict[str, list[tuple[datetime, datetime]]] = {}
+        for entry in schedule.dispatch:
+            for device_id, kwh in (getattr(entry, "grid_charge_by_device", None) or {}).items():
+                if kwh >= 0.001:
+                    member_windows.setdefault(str(device_id), []).append(
+                        (entry.slot.start, entry.slot.end)
+                    )
+        if not batteries and schedule.dispatch:
+            for entry in schedule.dispatch:
+                if entry.grid_charge_kwh >= 0.005:
+                    member_windows.setdefault(str(runtime.selected_device_id), []).append(
+                        (entry.slot.start, entry.slot.end)
+                    )
+        self._economic_member_charge_windows = member_windows
         return summary, power_w
 
     def _planned_load_names(self) -> dict[str, str]:
@@ -8853,8 +8889,20 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reserve_soc_pct=float(soc_min),
                     maximum_soc_pct=float(soc_max),
                 )
+                economic_windows = (
+                    getattr(self, "_economic_member_charge_windows", {})
+                    if ctx.economic_power_w is not None
+                    else None
+                )
                 for system_id in native_runtime.discovered_device_ids:
-                    cheapest = maintenance_windows.get(system_id)
+                    cheapest = self._stable_maintenance_window(
+                        system_id, maintenance_windows.get(system_id), now
+                    )
+                    planned = (
+                        economic_windows.get(str(system_id), [])
+                        if economic_windows is not None
+                        else None
+                    )
                     maintenance_input = native_runtime.full_charge_maintenance_input(
                         device_id=system_id,
                         now=now,
@@ -8867,14 +8915,21 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         # Eifellayer: with a price forecast the full charge
                         # runs in the cheapest window that can fill the
                         # battery; the valley rule is only the fallback.
+                        # With an active cost plan the full charge only runs
+                        # inside that member's planned grid charging, so the
+                        # two never contradict each other.
                         price_window_favorable=bool(
-                            cheapest[0] <= now < cheapest[1]
+                            any(start <= now < end for start, end in planned)
+                            if planned is not None
+                            else cheapest[0] <= now < cheapest[1]
                             if cheapest is not None
                             else price_now is not None
                             and self._engine._is_valley_price_now(ctx)
                         ),
                         cheaper_window_ahead=bool(
-                            cheapest is not None and now < cheapest[0]
+                            any(now < start for start, _end in planned)
+                            if planned is not None
+                            else cheapest is not None and now < cheapest[0]
                         ),
                         strategic_charge_active=bool(
                             system_id == native_runtime.selected_device_id

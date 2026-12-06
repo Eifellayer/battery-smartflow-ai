@@ -101,3 +101,16 @@ def test_a_reached_full_charge_is_confirmed() -> None:
     later = planner.evaluate(first.record, _input(soc_pct=100.0, now=NOW + timedelta(minutes=6)))
     assert later.state is MaintenanceState.COMPLETED
     assert later.record.last_confirmed_full_at == NOW + timedelta(minutes=6)
+
+
+def test_maintenance_window_survives_a_missing_reading() -> None:
+    from tests.test_group_peak_reserve import _coordinator
+
+    coordinator = _coordinator()
+    start = datetime(2026, 12, 7, 2, 30, tzinfo=timezone.utc)
+    window = (start, start + timedelta(hours=2))
+    before = start - timedelta(hours=3)
+    assert coordinator._stable_maintenance_window("hyper", window, before) == window
+    assert coordinator._stable_maintenance_window("hyper", None, before) == window
+    after = window[1] + timedelta(minutes=1)
+    assert coordinator._stable_maintenance_window("hyper", None, after) is None
