@@ -23,6 +23,10 @@ _HARD_SAFETY_REASONS = frozenset({
 })
 
 
+# Gründe des Kostenplans, deren Ladeleistung die Wartung nicht ersetzt.
+_PLAN_CHARGE_REASONS = frozenset({"economic_planning_charge"})
+
+
 @dataclass(frozen=True, slots=True)
 class MaintenanceStrategyApplication:
     decision: DecisionResult
@@ -54,7 +58,17 @@ def apply_maintenance_charge_request(
 
     charge_w = float(max_charge_w)
     reason = "planning_latest_start"
-    if maintenance.selected_window is MaintenanceWindow.PV_SURPLUS:
+    if (
+        decision.action == "charge"
+        and str(decision.reason or "") in _PLAN_CHARGE_REASONS
+    ):
+        # Im geplanten Netzladefenster bleiben Grund und Leistung beim
+        # Kostenplan; die Wartung hebt nur das Ladeziel auf 100 %. Sonst
+        # wechselt die Entscheidung bei kurz blockierter Wartung jeden
+        # Zyklus zwischen Plan- und Wartungsleistung.
+        charge_w = max(float(decision.charge_w or 0.0), 0.0)
+        reason = str(decision.reason)
+    elif maintenance.selected_window is MaintenanceWindow.PV_SURPLUS:
         charge_w = min(
             float(max_charge_w),
             max(float(decision.charge_w or 0.0) if decision.reason == "pv_surplus_charge" else 0.0,

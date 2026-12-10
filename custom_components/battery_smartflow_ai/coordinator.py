@@ -6850,8 +6850,12 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc=float(soc),
                 soc_max=float(soc_max),
             )
+            # Durchleitung bei vollem Akku nur mit gemessener PV-Leistung
+            # (Original 5dbbe74a). Tageslicht allein erzwang sonst bei
+            # bewölktem Himmel die Mindestabgabe aus dem Akku.
             forced = bool(
-                mppt_clips_without_output
+                pv_val > 0.0
+                and mppt_clips_without_output
                 and daylight_available
                 and float(max_output_w or 0.0) >= 60.0
                 and house_val >= 60.0
@@ -8970,9 +8974,15 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if isinstance(maintenance_commands_raw, Mapping)
                     else {}
                 )
+                # Eifellayer: Mit aktivem Kostenplan lädt jedes Mitglied nur
+                # über den Plan. Ein eigener Wartungsbefehl mit voller
+                # Leistung würde die Planleistung jeden Zyklus überschreiben
+                # und die Ladung pendeln lassen.
+                maintenance_follows_plan = economic_windows is not None
                 for system_id, system_decision in per_system_maintenance:
                     if (
-                        system_id == native_runtime.selected_device_id
+                        maintenance_follows_plan
+                        or system_id == native_runtime.selected_device_id
                         or per_device_cell_emergency.get(system_id, False)
                         or not system_decision.request_full_charge
                         or not system_decision.temporary_user_limit_override
@@ -9018,7 +9028,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     system_id
                     for system_id, system_decision in per_system_maintenance
                     if (
-                        system_id != native_runtime.selected_device_id
+                        not maintenance_follows_plan
+                        and system_id != native_runtime.selected_device_id
                         and system_decision.request_full_charge
                         and system_decision.temporary_user_limit_override
                         and maintenance_enabled
@@ -9029,7 +9040,12 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for system_id in tuple(maintenance_commands_active):
                     if system_id in requested_secondary:
                         continue
-                    if per_device_cell_emergency.get(system_id, False):
+                    if (
+                        maintenance_follows_plan
+                        or per_device_cell_emergency.get(system_id, False)
+                    ):
+                        # Mit Plan steuert der Plan das Gerät selbst; kein
+                        # eigener Freigabebefehl, der die Planleistung stört.
                         maintenance_commands_active.pop(system_id, None)
                         continue
                     if system_id not in cell_voltage_by_device:
@@ -10732,17 +10748,6 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 entity_mode=self._state(self.entities.ac_mode),
             )
 
-            active_command_write_pending = bool(
-                (
-                    ac_mode == ZENDURE_MODE_INPUT
-                    and regulation_device_command.should_write_input
-                )
-                or (
-                    ac_mode == ZENDURE_MODE_OUTPUT
-                    and regulation_device_command.should_write_output
-                )
-            )
-
             command_effectiveness_result = evaluate_command_effectiveness(
                 now=dt_util.as_utc(now),
                 requested_mode=str(ac_mode),
@@ -10755,9 +10760,12 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 grid_import_w=float(grid_import or 0.0),
                 current_ac_mode=current_ac_mode,
-                active_command_write_pending=bool(
-                    active_command_write_pending
-                ),
+                # Die Schreib-Flags gehören zu einem Befehl, der erst nach
+                # dieser Prüfung gesendet wird (Original bf6fade7). Als
+                # "ausstehend" gewertet, setzten sie den Abweichungszähler
+                # jeden Zyklus zurück, besonders bei ZenSDK ohne
+                # Number-Entität für die Abgabegrenze.
+                active_command_write_pending=False,
                 previous=self._get_command_effectiveness_state(),
                 config=self._command_effectiveness_config,
                 check_input_underperformance=bool(

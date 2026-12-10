@@ -1017,6 +1017,8 @@
           "learned_charge_window_active": "Lerend laadvenster actief",
           "charge_commit_active": "AC-laadbinding actief",
           "charge_commit_waiting_price": "AC-laadbinding wacht op het prijsvenster",
+          "strategic_ac_charge_blocked_price_conflict": "Grid charging blocked by price conflict",
+          "charge_commit_target_reached": "Charge target reached",
           "learned_charge_window_latest_start_reached": "Lerende planning: laatste startmoment bereikt",
           "learned_charge_window_no_charge_needed": "Lerende planning: geen bijlading nodig",
           "valley_opportunity_charge": "Prijsdal gebruikt omdat er praktisch geen echte PV beschikbaar is",

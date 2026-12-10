@@ -50,6 +50,39 @@ class FullChargeMaintenanceControlTests(unittest.TestCase):
         self.assertEqual(result.decision.charge_w, 1200.0)
         self.assertEqual(normal.action, "idle")
 
+    def test_plan_window_keeps_plan_reason_and_power_across_cycles(self):
+        """Regression: Pendeln zwischen Plan- und Wartungsleistung im Plan-Fenster.
+
+        Zyklus 1: Wartung fordert Volladung an, Zyklus 2: Wartung kurz blockiert
+        (kein Request). Grund und Leistung müssen in beiden Zyklen gleich sein.
+        """
+        planned = DecisionResult(
+            "charge", "input", 750.0, 0.0, "economic_planning_charge"
+        )
+        with_request = apply_maintenance_charge_request(
+            planned,
+            request(MaintenanceWindow.LOW_PRICE),
+            configured_soc_max=80.0,
+            max_charge_w=1800.0,
+            grid_export_w=0.0,
+            automation_allowed=True,
+        )
+        without_request = apply_maintenance_charge_request(
+            planned,
+            None,
+            configured_soc_max=80.0,
+            max_charge_w=1800.0,
+            grid_export_w=0.0,
+            automation_allowed=True,
+        )
+        for result in (with_request, without_request):
+            self.assertEqual(result.decision.reason, "economic_planning_charge")
+            self.assertEqual(result.decision.charge_w, 750.0)
+            self.assertEqual(result.decision.action, "charge")
+        self.assertTrue(with_request.applied)
+        self.assertEqual(with_request.effective_soc_max, 100.0)
+        self.assertEqual(with_request.decision.target_soc, 100.0)
+
     def test_pv_window_starts_only_with_available_surplus(self):
         result = apply_maintenance_charge_request(
             DecisionResult("idle", "output", 0.0, 0.0, "idle"),

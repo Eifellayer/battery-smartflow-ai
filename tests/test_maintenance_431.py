@@ -341,13 +341,14 @@ class Maintenance431Tests(unittest.TestCase):
 
     def test_economic_discharge_beats_normal_learned_charge(self) -> None:
         now = datetime(2026, 8, 4, 11, 30, tzinfo=timezone.utc)
+        # Spätere Spitze 0,45 lohnt das Laden (Schutz aus Original 35f8f701).
         prices = [
             PricePoint(
                 start=now + timedelta(minutes=index * 15),
                 end=now + timedelta(minutes=(index + 1) * 15),
                 price=price,
             )
-            for index, price in enumerate((0.20, 0.24, 0.3493, 0.38552))
+            for index, price in enumerate((0.20, 0.24, 0.3493, 0.38552, 0.45))
         ]
         learned_plan = SimpleNamespace(
             status="ready",
@@ -410,13 +411,14 @@ class Maintenance431Tests(unittest.TestCase):
 
     def test_forced_learned_charge_keeps_deadline_priority(self) -> None:
         now = datetime(2026, 8, 4, 11, 30, tzinfo=timezone.utc)
+        # Spätere Spitze 0,45 lohnt das Laden (Schutz aus Original 35f8f701).
         prices = [
             PricePoint(
                 start=now + timedelta(minutes=index * 15),
                 end=now + timedelta(minutes=(index + 1) * 15),
                 price=price,
             )
-            for index, price in enumerate((0.20, 0.24, 0.3493, 0.38552))
+            for index, price in enumerate((0.20, 0.24, 0.3493, 0.38552, 0.45))
         ]
         learned_plan = SimpleNamespace(
             status="ready",

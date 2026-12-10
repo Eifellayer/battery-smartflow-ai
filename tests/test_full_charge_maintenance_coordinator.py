@@ -74,6 +74,22 @@ class FullChargeMaintenanceCoordinatorTests(unittest.TestCase):
             self.source[strategy:binding],
         )
 
+    def test_secondary_maintenance_command_yields_to_active_cost_plan(self):
+        """Regression: Wartungsbefehl des Zweitgeräts überschrieb die Planleistung."""
+        block = self.source[
+            self.source.index("maintenance_follows_plan = economic_windows is not None"):
+            self.source.index('self._persist["per_system_maintenance_command_active"] = (')
+        ]
+        command_loop = block[: block.index("maintenance_command = DeviceCommand(")]
+        self.assertIn("maintenance_follows_plan\n", command_loop)
+        requested = block[block.index("requested_secondary = {"):]
+        requested = requested[: requested.index("}")]
+        self.assertIn("not maintenance_follows_plan", requested)
+        release = block[block.index("for system_id in tuple(maintenance_commands_active):"):]
+        release = release[: release.index("release_result =")]
+        self.assertIn("maintenance_follows_plan", release)
+        self.assertIn("maintenance_commands_active.pop(system_id, None)", release)
+
 
 if __name__ == "__main__":
     unittest.main()

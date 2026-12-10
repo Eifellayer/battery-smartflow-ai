@@ -91,6 +91,7 @@ from .price_currency import price_input_profile
 from .remaining_output_time import RemainingOutputTime
 
 _LOGGER = logging.getLogger(__name__)
+_UNKNOWN_ENUM_VALUES_LOGGED: set[tuple[str, str]] = set()
 
 SEASON_MODE_ENUMS = ["winter", "summer", "manual"]
 
@@ -2742,9 +2743,19 @@ class ZendureSmartFlowSensor(CoordinatorEntity, SensorEntity):
             if val in options:
                 return val
 
-            # Unknown future enum values must never be mislabeled as the first
-            # valid state. Keep the raw value visible for diagnostics.
-            return str(val)
+            # Unbekannte Werte nie als ersten gültigen Zustand ausgeben. Home
+            # Assistant lehnt Werte außerhalb der options mit ValueError ab,
+            # deshalb einmal je Wert protokollieren und "unbekannt" melden.
+            warn_key = (key, str(val))
+            if warn_key not in _UNKNOWN_ENUM_VALUES_LOGGED:
+                _UNKNOWN_ENUM_VALUES_LOGGED.add(warn_key)
+                _LOGGER.warning(
+                    "Sensor %s: Wert %r fehlt in den options und wird als "
+                    "unbekannt gemeldet",
+                    key,
+                    val,
+                )
+            return None
 
         val = details.get(key, data.get(key))
 
