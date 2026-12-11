@@ -671,5 +671,13 @@
   "cash_balance_today": "Kassenbilanz heute (inkl. Ladung für später)",
   "stored_energy_now": "Jetzt im Akku (nutzbar · Einkaufswert)",
   "economics_realized_help": "Was der Akku heute verdient hat: Wert des entladenen Stroms minus das, was genau dieser Strom beim Laden gekostet hat. Strom, der noch im Akku steckt, zählt erst, wenn er genutzt wird.",
-  "economics_realized_formula": "Akku-Gewinn = vermiedene Netzbezugskosten − Einkaufswert der entladenen Energie (inkl. Ladeverlust)."
+  "economics_realized_formula": "Akku-Gewinn = vermiedene Netzbezugskosten − Einkaufswert der entladenen Energie (inkl. Ladeverlust).",
+  "autarky_title": "Autarkie",
+  "autarky_help": "Anteil des Hausverbrauchs aus eigener PV und den Akkus. Netzladung zählt als Netzbezug.",
+  "autarky_now": "Jetzt",
+  "autarky_today": "Heute",
+  "autarky_week": "Diese Woche",
+  "autarky_month": "Diesen Monat",
+  "autarky_quarter": "Dieses Quartal",
+  "autarky_year": "Dieses Jahr"
 }

@@ -596,5 +596,13 @@
   "cash_balance_today": "Bilan de trésorerie du jour (charge pour plus tard incluse)",
   "stored_energy_now": "Stocké maintenant (utilisable · valeur d’achat)",
   "economics_realized_help": "Ce que la batterie a gagné aujourd’hui : valeur de l’énergie déchargée moins ce que cette énergie a coûté à la charge. L’énergie encore stockée ne compte qu’une fois utilisée.",
-  "economics_realized_formula": "Gain = coût réseau évité − valeur d’achat de l’énergie déchargée (pertes incluses)."
+  "economics_realized_formula": "Gain = coût réseau évité − valeur d’achat de l’énergie déchargée (pertes incluses).",
+  "autarky_title": "Energy independence",
+  "autarky_help": "Share of household consumption covered by own PV and the batteries. Grid charging counts as grid consumption.",
+  "autarky_now": "Now",
+  "autarky_today": "Today",
+  "autarky_week": "This week",
+  "autarky_month": "This month",
+  "autarky_quarter": "This quarter",
+  "autarky_year": "This year"
 }

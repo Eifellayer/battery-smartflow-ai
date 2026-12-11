@@ -655,5 +655,13 @@
   "cash_balance_today": "Cash balance today (incl. charging for later)",
   "stored_energy_now": "Stored now (usable · purchase value)",
   "economics_realized_help": "What the battery earned today: value of the discharged energy minus what exactly that energy cost to charge. Energy still in the battery only counts once it is used.",
-  "economics_realized_formula": "Battery profit = avoided grid import cost − purchase value of the discharged energy (incl. charging losses)."
+  "economics_realized_formula": "Battery profit = avoided grid import cost − purchase value of the discharged energy (incl. charging losses).",
+  "autarky_title": "Energy independence",
+  "autarky_help": "Share of household consumption covered by own PV and the batteries. Grid charging counts as grid consumption.",
+  "autarky_now": "Now",
+  "autarky_today": "Today",
+  "autarky_week": "This week",
+  "autarky_month": "This month",
+  "autarky_quarter": "This quarter",
+  "autarky_year": "This year"
 }

@@ -3524,9 +3524,38 @@ class BatterySmartFlowDashboard extends HTMLElement {
       : "";
   }
 
+  // Eifellayer: Autarkie-Kennzahlen (Übernahme aus dem Original) im Stil der
+  // Leistungsverteilung: je Zeitraum ein Balken 0–100 %, Verlauf per Klick.
+  _autarkyCard(entities) {
+    const definitions = [
+      ["autarky_now_pct", "autarky_now"],
+      ["autarky_today_pct", "autarky_today"],
+      ["autarky_week_pct", "autarky_week"],
+      ["autarky_month_pct", "autarky_month"],
+      ["autarky_quarter_pct", "autarky_quarter"],
+      ["autarky_year_pct", "autarky_year"],
+    ];
+    const configured = (this._panel && this._panel.config && this._panel.config.sensor_entities) || {};
+    if (!definitions.some(([key]) => Array.isArray(configured[key]) && configured[key].length)) return "";
+    const rows = definitions.map(([key, labelKey]) => {
+      const entity = this._find(entities, [key]);
+      const value = this._economicsNumber(entity);
+      const share = value === null ? 0 : Math.max(0, Math.min(100, value));
+      const display = value === null ? "—" : `${share.toFixed(1).replace(".", ",")} %`;
+      const label = this._t(labelKey);
+      const history = entity
+        ? ` data-history-entity="${this._escape(entity.entity_id)}" role="button" tabindex="0" aria-label="${this._escape(`${label} · ${display} · ${this._t("show_history")}`)}"`
+        : "";
+      const tone = share >= 60 ? "high" : share >= 25 ? "mid" : "low";
+      return `<div class="autarky-row${entity ? " history-card" : ""}"${history}><div class="autarky-row-head"><span>${this._escape(label)}</span><strong>${this._escape(display)}</strong></div><div class="alloc-bar" role="img" aria-label="${this._escape(`${label}: ${display}`)}"><i class="autarky-${tone}" style="width:${share.toFixed(1)}%"></i></div></div>`;
+    }).join("");
+    return `<section class="group-card autarky-card"><h3 class="group-title">${this._escape(this._t("autarky_title"))}</h3><p class="alloc-status">${this._escape(this._t("autarky_help"))}</p><div class="autarky-list">${rows}</div></section>`;
+  }
+
   _overviewMetrics(entities) {
+    const autarky = this._autarkyCard(entities);
     const liveFlow = this._liveEnergyFlow(entities);
-    if (liveFlow) return liveFlow;
+    if (liveFlow) return `${liveFlow}${autarky}`;
     const sources = (this._panel && this._panel.config && this._panel.config.power_sources) || [];
     const groups = sources.map((source) => {
       const cards = [];
@@ -3779,6 +3808,7 @@ class BatterySmartFlowDashboard extends HTMLElement {
         .role-chip.lead{background:#183847;color:#bfe9f6;border:1px solid #2f6d86}.role-chip.reserve{background:#2f2a1c;color:#f4d78b;border:1px solid #6b5a2d}.role-chip.blocked{background:#3a2526;color:#f2aaaa;border:1px solid #744849}
         .alloc-bar{position:relative;height:10px;margin:10px 0 6px;border-radius:999px;background:#30363c;overflow:visible}
         .alloc-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#1bb7df,#54d08a);transition:width .4s ease}.alloc-bar i.discharge{background:linear-gradient(90deg,#f0a64e,#f0c34e)}.alloc-bar i.idle{background:#4b535a}
+        .autarky-card{border-left:4px solid #56cf83}.autarky-card .alloc-status{margin:6px 0 0;font-size:12px}.autarky-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:4px 18px;margin-top:10px}.autarky-row{padding:4px 2px;border-radius:8px}.autarky-row.history-card{cursor:pointer}.autarky-row.history-card:hover{background:#262c31}.autarky-row-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:#d3d9dd}.autarky-row-head strong{font-variant-numeric:tabular-nums;color:#e7e9eb}.autarky-card .alloc-bar{margin:6px 0 2px}.alloc-bar i.autarky-high{background:linear-gradient(90deg,#2fb36b,#56cf83)}.alloc-bar i.autarky-mid{background:linear-gradient(90deg,#f0a64e,#f0c34e)}.alloc-bar i.autarky-low{background:linear-gradient(90deg,#c0504d,#f06b6b)}
         .alloc-bar b{position:absolute;top:-3px;width:2px;height:16px;border-radius:1px;background:#e7e9eb;opacity:.55}
         .alloc-meta{display:flex;align-items:baseline;gap:8px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.alloc-power{font-size:17px;font-weight:650;color:#eef2f4;white-space:nowrap}
         .alloc-reasons{display:block;margin-top:6px;color:#aeb8c1;font-size:12px;line-height:1.4}

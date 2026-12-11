@@ -578,5 +578,13 @@
   "cash_balance_today": "Kasbalans vandaag (incl. laden voor later)",
   "stored_energy_now": "Nu opgeslagen (bruikbaar · inkoopwaarde)",
   "economics_realized_help": "Wat de accu vandaag verdiende: waarde van de ontladen energie min wat precies die energie bij het laden kostte. Energie die nog in de accu zit telt pas mee als ze gebruikt wordt.",
-  "economics_realized_formula": "Accuwinst = vermeden netafnamekosten − inkoopwaarde van de ontladen energie (incl. laadverlies)."
+  "economics_realized_formula": "Accuwinst = vermeden netafnamekosten − inkoopwaarde van de ontladen energie (incl. laadverlies).",
+  "autarky_title": "Energy independence",
+  "autarky_help": "Share of household consumption covered by own PV and the batteries. Grid charging counts as grid consumption.",
+  "autarky_now": "Now",
+  "autarky_today": "Today",
+  "autarky_week": "This week",
+  "autarky_month": "This month",
+  "autarky_quarter": "This quarter",
+  "autarky_year": "This year"
 }

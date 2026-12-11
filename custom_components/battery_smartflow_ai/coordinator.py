@@ -220,6 +220,11 @@ from .charge_economics import (
     resolve_feed_in_tariff,
     trade_soc_min_reset_state,
 )
+from .autarky import (
+    AutarkyAccumulator,
+    aggregate_charge_sources,
+    household_source_power,
+)
 from .economics import (
     EconomicPowerFlows,
     EconomicsEngine,
@@ -2680,6 +2685,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._energy_accumulator = EnergyAccumulator(
             day_timezone=dt_util.get_default_time_zone()
         )
+        self._autarky_accumulator = AutarkyAccumulator(
+            day_timezone=dt_util.get_default_time_zone()
+        )
         self._economics_engine = EconomicsEngine(
             currency=self.price_currency.code
         )
@@ -2749,6 +2757,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "profit": 0.0,
             "last_ts": None,
             "economics_energy_state": None,
+            "autarky_state": None,
             "economics_money_state": None,
             "economics_money_day": None,
             "native_pv_home_accounting_supported": False,
@@ -3051,6 +3060,10 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             self._energy_accumulator = EnergyAccumulator.from_state(
                 self._persist.get("economics_energy_state"),
+                day_timezone=dt_util.get_default_time_zone(),
+            )
+            self._autarky_accumulator = AutarkyAccumulator.from_state(
+                self._persist.get("autarky_state"),
                 day_timezone=dt_util.get_default_time_zone(),
             )
             self._economics_engine = EconomicsEngine.from_state(
@@ -9626,6 +9639,46 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # tracked separately for later benefit calculations.
             battery_to_grid_w = min(ledger_discharge_w, float(grid_export))
             battery_to_home_w = max(0.0, ledger_discharge_w - battery_to_grid_w)
+
+            # Autarkie-Kennzahlen (Übernahme aus dem Original, b03359b5 und
+            # 4ebf2d47): alle Speicher der Gruppe zählen, wie in der
+            # Energiestatistik. Netzladung zählt als Netzbezug.
+            autarky_grid_charge_w, autarky_pv_charge_w = aggregate_charge_sources(
+                total_charge_w=float(ledger_charge_w),
+                measured_charge_w=float(ledger_charge_w),
+                pricing=measured_charge_pricing,
+                grid_import_w=float(grid_import or 0.0),
+                grid_export_w=float(grid_export or 0.0),
+            )
+            (
+                autarky_direct_pv_to_home_w,
+                autarky_battery_to_home_w,
+            ) = household_source_power(
+                house_load_w=float(house_load),
+                pv_w=float(pv_w),
+                grid_import_w=float(grid_import or 0.0),
+                grid_export_w=float(grid_export or 0.0),
+                battery_charge_w=float(ledger_charge_w),
+                battery_discharge_w=float(ledger_discharge_w),
+                grid_charge_w=autarky_grid_charge_w,
+                pv_charge_w=autarky_pv_charge_w,
+            )
+            autarky_runtime_values = self._autarky_accumulator.add_sample(
+                sampled_at=now,
+                valid=bool(
+                    grid_sensor_valid
+                    and pv_sensor_valid
+                    and (
+                        battery_ac_power_sensor_valid
+                        or house_load_battery_power_source == "native_multi_system"
+                    )
+                ),
+                house_load_w=float(house_load),
+                direct_pv_to_home_w=autarky_direct_pv_to_home_w,
+                battery_to_home_w=autarky_battery_to_home_w,
+                grid_charge_w=autarky_grid_charge_w,
+            )
+            self._persist["autarky_state"] = self._autarky_accumulator.to_state()
             native_ac_output = (
                 native_state.ac_output_power_w
                 if native_state is not None
@@ -9751,6 +9804,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "economics_total_economic_efficiency_pct": (
                     self._economics_engine.total_economic_efficiency_pct()
                 ),
+                **autarky_runtime_values,
             }
             if not bool(
                 self._persist.get("native_pv_home_accounting_supported", False)

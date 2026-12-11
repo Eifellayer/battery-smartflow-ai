@@ -672,6 +672,61 @@ class ZendureNormalizerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(offline.state.soc_pct.validity, ValueValidity.OFFLINE)
         self.assertFalse(offline.state.online.value)
 
+    async def test_never_reported_power_of_quiet_online_device_counts_as_zero(self):
+        """Regression: Nach dem Neustart blieben Hyper-Leistungswerte unavailable.
+
+        Ein ruhendes Cloud-Gerät meldet nur Ladezustand und AC-Eingang; die
+        Leistungsfelder kommen erst bei einer Änderung.
+        """
+
+        system_id = "cloud_mqtt:device-1"
+        targets = frozenset({
+            "soc_pct", "pv_power_w", "ac_output_power_w", "ac_input_power_w",
+            "charge_power_w", "discharge_power_w",
+        })
+        normalizer = ZendureCloudNormalizer(
+            self.bootstrap,
+            supported_device_targets={system_id: targets},
+        )
+        normalizer.apply(
+            report(self.at, {"properties": {"electricLevel": 5, "gridInputPower": 0}})
+        )
+        early = normalizer.snapshot(system_id, now=self.at + timedelta(seconds=30))
+        self.assertEqual(early.state.pv_power_w.validity, ValueValidity.NEVER_RECEIVED)
+
+        later = normalizer.snapshot(system_id, now=self.at + timedelta(seconds=61))
+        for field_name in (
+            "pv_power_w", "ac_output_power_w", "charge_power_w", "discharge_power_w",
+        ):
+            value = getattr(later.state, field_name)
+            self.assertEqual(value.value, 0.0, field_name)
+            self.assertEqual(value.validity, ValueValidity.VALID, field_name)
+
+        # Eine echte Meldung überschreibt die Annahme.
+        normalizer.apply(
+            report(
+                self.at + timedelta(seconds=70),
+                {"properties": {"solarInputPower": 240}},
+            )
+        )
+        reported = normalizer.snapshot(system_id, now=self.at + timedelta(seconds=71))
+        self.assertEqual(reported.state.pv_power_w.value, 240.0)
+
+    async def test_implicit_zero_never_applies_to_offline_or_unknown_devices(self):
+        system_id = "cloud_mqtt:device-1"
+        for online in (False, None):
+            normalizer = ZendureCloudNormalizer(
+                self.bootstrap,
+                supported_device_targets={
+                    system_id: frozenset({"soc_pct", "pv_power_w"})
+                },
+            )
+            normalizer.apply(report(self.at, {"properties": {"electricLevel": 5}}))
+            normalizer.set_online(system_id, online)
+            snapshot = normalizer.snapshot(system_id, now=self.at + timedelta(minutes=5))
+            self.assertIsNone(snapshot.state.pv_power_w.value)
+            self.assertNotEqual(snapshot.state.pv_power_w.validity, ValueValidity.VALID)
+
     async def test_unchanged_pv_power_stays_valid_without_new_report(self):
         """Night-time 0 W PV is reported once; age alone must not invalidate it."""
 

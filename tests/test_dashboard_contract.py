@@ -182,7 +182,7 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn('title: "house_load_source"', live_flow)
         self.assertIn('"house_load": entity_registry.async_get_entity_id(', dashboard)
         self.assertIn('energy_flow_hint:', frontend)
-        self.assertIn('if (liveFlow) return liveFlow;', frontend)
+        self.assertIn('if (liveFlow) return `${liveFlow}${autarky}`;', frontend)
 
     def test_energy_flow_diagram_animates_direction_and_grays_zero_flow(self) -> None:
         frontend = (COMPONENT / "frontend" / "hems-dashboard.js").read_text(

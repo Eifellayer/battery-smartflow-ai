@@ -53,6 +53,21 @@ _LEGACY_GROUPED_REPORT_MODELS = LEGACY_GROUPED_PACK_MODELS
 # keep their existing freshness limits, as well as SoC, HEMS and protection.
 _AGE_INDEPENDENT_TARGETS = frozenset({"pv_power_w"})
 
+# Eifellayer: Nach dem (Neu-)Verbinden schickt die Zendure-Cloud nur geänderte
+# Felder; auch die getAll-Antwort enthält keine Leistungsfelder mit 0 W. Ein
+# ruhendes Gerät blieb so bis zur ersten Änderung ohne Leistungswerte, und die
+# Steuerung stand auf pv_sensor_invalid. Meldet ein Cloud-Gerät online und
+# sendet seit IMPLICIT_ZERO_AFTER_SECONDS andere Werte, gilt ein seit dem Start
+# nie gemeldetes Leistungsfeld als 0 W. Danach gelten die üblichen Regeln.
+IMPLICIT_ZERO_AFTER_SECONDS = 60.0
+_IMPLICIT_ZERO_POWER_TARGETS = frozenset({
+    "charge_power_w",
+    "discharge_power_w",
+    "ac_input_power_w",
+    "ac_output_power_w",
+    "pv_power_w",
+})
+
 
 class MappingScope(StrEnum):
     MAIN = "main"
@@ -348,6 +363,9 @@ class ZendureCloudNormalizer:
         self._last_message: dict[str, datetime | None] = {
             candidate_id: None for candidate_id in self._models
         }
+        self._first_message: dict[str, datetime | None] = {
+            candidate_id: None for candidate_id in self._models
+        }
         self._hems_activity = hems_activity if hems_activity is not None else {
             candidate_id: HemsActivityTracker() for candidate_id in self._models
         }
@@ -395,6 +413,8 @@ class ZendureCloudNormalizer:
             return None
         observed_at = message.received_at
         self._last_message[system_id] = observed_at
+        if self._first_message[system_id] is None:
+            self._first_message[system_id] = observed_at
         self._observed_transport[system_id] = (
             ZendureTransport.ZENSDK
             if message.transport == "zensdk"
@@ -548,6 +568,7 @@ class ZendureCloudNormalizer:
         online = self._online[system_id]
         values = self._device_values[system_id]
         supported = self._supported_device_targets.get(system_id, frozenset())
+        self._apply_implicit_zero_power(system_id, values, supported, online, current)
 
         def device_value(target: str) -> MeasuredValue[Any]:
             return self._value(
@@ -655,6 +676,28 @@ class ZendureCloudNormalizer:
             tuple(sorted(self._unknown_main[system_id])),
             tuple(sorted(self._unknown_pack[system_id])),
         )
+
+    def _apply_implicit_zero_power(
+        self,
+        system_id: str,
+        values: dict[str, _Observed],
+        supported: frozenset[str],
+        online: bool | None,
+        now: datetime,
+    ) -> None:
+        """Werte nie gemeldete Leistungsfelder eines ruhigen Cloud-Geräts als 0 W."""
+
+        first_message = self._first_message.get(system_id)
+        if (
+            online is not True
+            or first_message is None
+            or self._observed_transport[system_id] is not ZendureTransport.CLOUD_MQTT
+            or (now - first_message).total_seconds() < IMPLICIT_ZERO_AFTER_SECONDS
+        ):
+            return
+        for target in _IMPLICIT_ZERO_POWER_TARGETS:
+            if target in supported and target not in values:
+                values[target] = _Observed(0.0, ValueValidity.VALID, now)
 
     def _apply_properties(
         self,
