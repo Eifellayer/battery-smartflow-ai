@@ -1,0 +1,47 @@
+name: Commit-Prüfung
+
+# Prüft nur neu hinzugekommene Commits: keine Sitzungszeile, kein
+# Sitzungslink, Autor und Committer mit der Noreply-Adresse. Läuft getrennt
+# vom Release-Workflow und hält ihn nicht auf.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Neue Commits prüfen
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT" = "pull_request" ]; then
+            python3 .github/scripts/pruefe_commits.py --no-merges "$PR_BASE..$PR_HEAD"
+            exit 0
+          fi
+          if [ -z "$(echo "$AFTER" | tr -d 0)" ]; then
+            echo "Branch gelöscht, nichts zu prüfen."
+            exit 0
+          fi
+          if [ -n "$(echo "$BEFORE" | tr -d 0)" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python3 .github/scripts/pruefe_commits.py "$BEFORE..$AFTER"
+          else
+            # Neuer Branch: nur Commits, die noch auf keinem anderen Branch
+            # und in keinem Tag stehen.
+            others=$(git for-each-ref --format='%(refname)' refs/remotes/origin refs/tags \
+              | grep -v -x "refs/remotes/origin/$BRANCH" | grep -v -x "refs/remotes/origin/HEAD" || true)
+            python3 .github/scripts/pruefe_commits.py "$AFTER" --not $others
+          fi

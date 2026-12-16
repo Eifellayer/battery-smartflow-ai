@@ -17,6 +17,27 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn('step.step_id === "smart_mode"', frontend)
         self.assertIn('native_zendure_always_smart_mode_1', frontend)
 
+    def test_portal_opens_sensor_assignment_management(self) -> None:
+        """Knopf "Sensorzuordnungen verwalten" öffnet den Optionsschritt."""
+        import json
+
+        frontend = (COMPONENT / "frontend" / "hems-dashboard.js").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("data-energy-scope-manage", frontend)
+        self.assertIn(
+            'this._openOptionsFlow(manageEnergyScopes.dataset.entryId, "energy_scopes")',
+            frontend,
+        )
+        flow = (COMPONENT / "config_flow.py").read_text(encoding="utf-8")
+        self.assertIn("async def async_step_energy_scopes(", flow)
+        for language in ("de", "en", "fr", "nl"):
+            translations = json.loads(
+                (COMPONENT / "frontend" / "translations" / f"{language}.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertTrue(translations.get("manage_energy_scopes"))
+
     def test_topology_reads_inventory_without_false_health_warning(self) -> None:
         frontend = (COMPONENT / "frontend" / "hems-dashboard.js").read_text(
             encoding="utf-8"

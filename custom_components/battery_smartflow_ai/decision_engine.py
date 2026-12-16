@@ -127,6 +127,10 @@ def advance_pv_charge_hysteresis(
             and pv_attributable_export_w >= hold_export_threshold
         )
     )
+    # Eifellayer: Die Sperre bleibt, solange wirklich Abgabe läuft. Im
+    # gemeldeten Lademodus setzt der Coordinator den alten Abgabe-Sollwert
+    # schon auf 0 W, damit blockiert er den PV-Start dann nicht mehr. So
+    # wird ein Lastabfall beim Entladen nicht zum Start des PV-Ladens.
     output_command_active = output_command_w > 25.0
 
     has_start_surplus = bool(
@@ -961,7 +965,10 @@ class PvRule(BaseRule):
                 charge_w <= 0.0
                 and active_charge_can_ramp_down
             ):
-                charge_w = prev_charge_w
+                charge_w = max(
+                    prev_charge_w,
+                    float(ctx.battery_charge_w or 0.0),
+                )
 
         if (
             soft_start_ready
@@ -1584,7 +1591,11 @@ class DecisionEngine:
         if not bool(ctx.pv_charge_latched):
             return False
 
-        previous_input_w = max(0.0, float(ctx.prev_charge_w or 0.0))
+        previous_input_w = max(
+            0.0,
+            float(ctx.prev_charge_w or 0.0),
+            float(ctx.battery_charge_w or 0.0),
+        )
         if previous_input_w <= 0.0:
             return False
 

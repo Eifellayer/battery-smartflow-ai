@@ -191,6 +191,26 @@ class DebugExporterTests(unittest.TestCase):
 
         self.assertFalse((self.config_directory / DEBUG_DIRECTORY).exists())
 
+    def test_large_package_is_compressed_instead_of_discarded(self) -> None:
+        """Aufzeichnungen über der Packgrenze werden gepackt gespeichert."""
+        import gzip
+
+        with patch(
+            "custom_components.battery_smartflow_ai.debug_exporter."
+            "DEFAULT_COMPRESSION_THRESHOLD_BYTES",
+            64,
+        ):
+            result = export_debug_package(
+                self.package(),
+                config_directory=self.config_directory,
+            )
+
+        self.assertTrue(result.path.name.endswith(".json.gz"))
+        with gzip.open(result.path, "rt", encoding="utf-8") as handle:
+            exported = json.load(handle)
+        self.assertNotIn("must-not-leak", json.dumps(exported))
+        self.assertEqual(exported["summary"]["sample_count"], 1)
+
     def test_atomic_replace_failure_removes_temporary_file(self) -> None:
         with patch(
             "custom_components.battery_smartflow_ai.debug_exporter.os.replace",

@@ -33,9 +33,30 @@ class FullChargeMaintenanceCoordinatorTests(unittest.TestCase):
         self.assertIn("native_runtime.full_charge_maintenance_input(", self.source)
         self.assertIn("pv_window_favorable=bool(", self.source)
         self.assertIn("price_window_favorable=bool(", self.source)
+        pv_window = self.source[
+            self.source.index("pv_window_favorable=bool("):
+            self.source.index("price_window_favorable=bool(")
+        ]
+        self.assertIn("pv_charge_latched", pv_window)
+        self.assertNotIn("grid_export", pv_window)
+        self.assertNotIn("pv_charge_start_export_w", pv_window)
+        self.assertIn("pv_attributable_export_w", self.source)
         self.assertIn(
             'self._persist.get("charge_commit_active", False)', self.source
         )
+
+    def test_maintenance_pv_share_uses_only_pv_attributable_export(self):
+        """Regression: Akku-Export beim Lastabfall zählt nicht als PV-Anteil."""
+        block = self.source[
+            self.source.index("maintenance_pv_share_w = max("):
+            self.source.index("maintenance_commands_raw = self._persist.get(")
+        ]
+        self.assertNotIn("float(grid_export or 0.0)", block.split(
+            "maintenance_enabled"
+        )[0])
+        share = block[block.index("maintenance_pv_share_w = (\n"):]
+        self.assertIn("pv_attributable_export_w", share)
+        self.assertNotIn("grid_export or", share)
 
     def test_user_setting_is_passed_to_observation_planner(self):
         call = self.source[

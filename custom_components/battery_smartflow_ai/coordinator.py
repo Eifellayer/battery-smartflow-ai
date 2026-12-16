@@ -1428,6 +1428,64 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         return selected_lead
 
+    def _native_group_effectiveness_power(
+        self,
+        runtime: Any,
+    ) -> tuple[bool, tuple[float, float] | None]:
+        """Gemessene Lade-/Abgabeleistung der ganzen aktiven Gruppe.
+
+        Die Prüfung "Befehl wirkt" muss dieselbe Gruppe beobachten, die den
+        Befehl bekommt (Original d0ecdff5). Nur das ausgewählte Gerät zu
+        betrachten meldet sonst 0 W, obwohl ein anderes Mitglied liefert.
+        """
+
+        selected_id = getattr(runtime, "selected_device_id", None)
+        if (
+            not bool(getattr(runtime, "control_enabled", False))
+            or not isinstance(selected_id, str)
+            or not selected_id
+        ):
+            return False, None
+
+        try:
+            groups = reconcile_group_config(
+                self.entry.options.get(CONF_BATTERY_GROUPS)
+            )["groups"]
+        except (TypeError, ValueError):
+            return False, None
+
+        selected_group = next(
+            (
+                group
+                for group in groups.values()
+                if selected_id in group.get("members", ())
+                and group.get("control_enabled") is True
+            ),
+            None,
+        )
+        if not isinstance(selected_group, Mapping):
+            return False, None
+
+        raw_members = selected_group.get("members", ())
+        if not isinstance(raw_members, Sequence) or isinstance(
+            raw_members, (str, bytes)
+        ):
+            return True, None
+        members = tuple(
+            dict.fromkeys(
+                member for member in raw_members if isinstance(member, str)
+            )
+        )
+        if len(members) < 2:
+            return False, None
+
+        states_by_id = runtime.fresh_device_state_map()
+        member_states = [states_by_id.get(device_id) for device_id in members]
+        if any(state is None for state in member_states):
+            return True, None
+
+        return True, _native_battery_power_totals(member_states)
+
     def _native_group_power_limit_w(
         self,
         runtime: Any,
@@ -2679,6 +2737,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._training_active_key: dict[str, Any] | None = None
         self._debug_last_package: str | None = None
         self._debug_last_error: str | None = None
+        self._debug_pending_package: Any | None = None
+        self._debug_export_retry_after_monotonic = 0.0
+        self._debug_export_in_progress = False
         self._automatic_strategy = AutomaticStrategy()
         self._charge_source_allocator = ChargeSourceAllocator()
         self._full_charge_maintenance = FullChargeMaintenanceRuntime()
@@ -4755,8 +4816,22 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_export_debug_package(self, package) -> None:
-        """Write a completed package outside the event loop and retain its path."""
+        """Write a completed package and retain it in memory if export fails."""
 
+        if self._debug_pending_package is None:
+            self._debug_pending_package = package
+        elif self._debug_pending_package is not package:
+            self._debug_last_error = (
+                "A previous debug package is still waiting for a successful export."
+            )
+            _LOGGER.error(
+                "Refusing to replace an unexported debug package for config entry %s",
+                self.entry.entry_id,
+            )
+            return
+        if self._debug_export_in_progress:
+            return
+        self._debug_export_in_progress = True
         try:
             result = await self.hass.async_add_executor_job(
                 partial(
@@ -4765,16 +4840,43 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     config_directory=self.hass.config.config_dir,
                 )
             )
-        except DebugExportError as err:
+        except Exception as err:  # noqa: BLE001 - diagnostics must not break control
             self._debug_last_error = str(err)
-            _LOGGER.warning("Debug package export failed: %s", err)
+            self._debug_export_retry_after_monotonic = (
+                self._clock.monotonic() + 60.0
+            )
+            if isinstance(err, DebugExportError):
+                _LOGGER.warning("Debug package export failed: %s", err)
+            else:
+                _LOGGER.exception("Unexpected debug package export failure")
             return
+        finally:
+            self._debug_export_in_progress = False
         self._debug_last_package = str(result.path)
         self._debug_last_error = None
+        self._debug_pending_package = None
+        self._debug_export_retry_after_monotonic = 0.0
+
+    async def _async_retry_pending_debug_export(self) -> None:
+        """Retry a failed export without discarding its completed package."""
+
+        package = self._debug_pending_package
+        if package is None:
+            return
+        if self._clock.monotonic() < self._debug_export_retry_after_monotonic:
+            return
+        await self._async_export_debug_package(package)
 
     async def async_start_debug_recording(self, *, duration_minutes: int) -> None:
         """Start a user-requested bounded debug recording."""
 
+        if self._debug_pending_package is not None:
+            await self._async_export_debug_package(self._debug_pending_package)
+            if self._debug_pending_package is not None:
+                raise DebugExportError(
+                    "The previous debug package could not be saved yet; "
+                    "it is being retained for another export attempt."
+                )
         self._debug_recorder.start(
             duration_minutes=duration_minutes,
             now=self._clock.utc_now(),
@@ -7662,6 +7764,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         # Include periodic cycles in the same throttle so grid events cannot
         # cause a second control evaluation immediately after one just ran.
+        await self._async_retry_pending_debug_export()
         self._grid_last_refresh_monotonic = self._clock.monotonic()
         timing_enabled = self._debug_recorder.is_active
         cycle_started_monotonic = (
@@ -7702,6 +7805,21 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and (native_runtime.control_enabled or self.entry.data.get("connection_type") == "native")
                 and hasattr(native_runtime, "selected_device_state")
                 else None
+            )
+            native_mode = (
+                native_state.mode.value
+                if native_state is not None and native_state.mode.valid
+                else None
+            )
+            current_ac_mode = resolve_observed_ac_mode(
+                native_mode=(
+                    str(native_mode) if native_mode is not None else None
+                ),
+                native_mode_valid=bool(
+                    native_state is not None
+                    and native_state.mode.valid
+                ),
+                entity_mode=self._state(self.entities.ac_mode),
             )
             native_soc = native_state.soc_pct if native_state is not None else None
             soc = (
@@ -8250,9 +8368,15 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._persist.get("prev_discharge_w", 0.0)
                         or 0.0
                     ),
+                    # Im gemeldeten Lademodus zählt ein alter
+                    # Abgabe-Sollwert nicht mehr als Akku-Export.
                     last_output_w=float(
-                        self._persist.get("last_set_output_w", 0.0)
-                        or 0.0
+                        0.0
+                        if current_ac_mode == "input"
+                        else (
+                            self._persist.get("last_set_output_w", 0.0)
+                            or 0.0
+                        )
                     ),
                     additional_battery_discharge_w=float(
                         additional_battery_discharge_w or 0.0
@@ -8699,6 +8823,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 pv_w=float(pv_w),
                 house_load_w=float(house_load),
                 battery_discharge_w=float(battery_discharge_w),
+                battery_charge_w=float(battery_charge_w),
                 last_output_w=float(
                     self._persist.get("last_set_output_w", 0.0)
                     or 0.0
@@ -8891,7 +9016,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             maintenance_decision = None
             per_system_maintenance: list[tuple[str, Any]] = []
-            maintenance_pv_share_w = max(0.0, float(grid_export or 0.0))
+            maintenance_pv_share_w = max(
+                0.0, float(pv_attributable_export_w or 0.0)
+            )
             maintenance_enabled = bool(self.entry.options.get(
                 SETTING_FULL_CHARGE_MAINTENANCE_ENABLED,
                 DEFAULT_FULL_CHARGE_MAINTENANCE_ENABLED,
@@ -8924,11 +9051,10 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         device_id=system_id,
                         now=now,
                         enabled=maintenance_enabled,
-                        pv_window_favorable=bool(
-                            pv_charge_latched
-                            or float(grid_export or 0.0)
-                            >= float(pv_charge_start_export_w)
-                        ),
+                        # Der PV-Latch prüft schon die Herkunft des Exports
+                        # (PV statt Akku) und die Startschwelle. Export aus
+                        # dem entladenden Akku ist kein PV-Fenster.
+                        pv_window_favorable=bool(pv_charge_latched),
                         # Eifellayer: with a price forecast the full charge
                         # runs in the cheapest window that can fill the
                         # battery; the valley rule is only the fallback.
@@ -8976,7 +9102,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     for system_id, decision_item in per_system_maintenance
                 )
                 maintenance_pv_share_w = (
-                    max(0.0, float(grid_export or 0.0))
+                    max(0.0, float(pv_attributable_export_w or 0.0))
                     / max(1, pv_request_count)
                 )
                 maintenance_commands_raw = self._persist.get(
@@ -10626,7 +10752,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 intent=strategy_intent,
                 grid=grid_history_state,
                 runtime=regulation_runtime,
-                current_ac_mode=self._state(self.entities.ac_mode),
+                current_ac_mode=current_ac_mode,
                 additional_battery_discharge_w=float(additional_battery_discharge_w or 0.0),
                 discharge_allowed=bool(discharge_allowed_for_regulation),
                 offgrid_power_w=float(offgrid_power_w),
@@ -10738,7 +10864,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 intent=strategy_intent,
                 arbiter=mode_arbiter_result,
                 power=regulation_power_result,
-                current_ac_mode=self._state(self.entities.ac_mode),
+                current_ac_mode=current_ac_mode,
                 last_input_limit_w=float(self._persist.get("last_set_input_w", 0.0) or 0.0),
                 last_output_limit_w=float(self._persist.get("last_set_output_w", 0.0) or 0.0),
                 current_input_limit_w=_to_float(
@@ -10786,32 +10912,36 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else 0.0
             )
 
-            native_mode = (
-                native_state.mode.value
-                if native_state is not None and native_state.mode.valid
-                else None
+            native_runtime = getattr(self, "native_zendure", None)
+            effectiveness_battery_charge_w = float(battery_charge_w)
+            effectiveness_battery_discharge_w = float(battery_discharge_w)
+            effectiveness_battery_sensor_valid = bool(
+                battery_ac_power_sensor_valid
             )
-            current_ac_mode = resolve_observed_ac_mode(
-                native_mode=(
-                    str(native_mode) if native_mode is not None else None
-                ),
-                native_mode_valid=bool(
-                    native_state is not None
-                    and native_state.mode.valid
-                ),
-                entity_mode=self._state(self.entities.ac_mode),
-            )
+            if native_runtime is not None:
+                group_power_active, group_power_totals = (
+                    self._native_group_effectiveness_power(native_runtime)
+                )
+                if group_power_active:
+                    if group_power_totals is None:
+                        # Ohne vollständige Gruppenmessung keinen
+                        # Gruppenbefehl nur nach einem Mitglied wiederholen.
+                        effectiveness_battery_sensor_valid = False
+                    else:
+                        (
+                            effectiveness_battery_charge_w,
+                            effectiveness_battery_discharge_w,
+                        ) = group_power_totals
+                        effectiveness_battery_sensor_valid = True
 
             command_effectiveness_result = evaluate_command_effectiveness(
                 now=dt_util.as_utc(now),
                 requested_mode=str(ac_mode),
                 input_target_w=float(in_w),
                 output_target_w=float(out_w),
-                battery_charge_w=float(battery_charge_w),
-                battery_discharge_w=float(battery_discharge_w),
-                battery_sensor_valid=bool(
-                    battery_ac_power_sensor_valid
-                ),
+                battery_charge_w=effectiveness_battery_charge_w,
+                battery_discharge_w=effectiveness_battery_discharge_w,
+                battery_sensor_valid=effectiveness_battery_sensor_valid,
                 grid_import_w=float(grid_import or 0.0),
                 current_ac_mode=current_ac_mode,
                 # Die Schreib-Flags gehören zu einem Befehl, der erst nach
@@ -10829,7 +10959,6 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._store_command_effectiveness_result(
                 command_effectiveness_result
             )
-            native_runtime = getattr(self, "native_zendure", None)
             if (
                 native_runtime is not None
                 and native_runtime.control_enabled
@@ -10865,7 +10994,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 active_state=str(mode_arbiter_result.active_regulation_state),
                 command_skipped=bool(regulation_device_command.skipped),
                 command_skip_reason=str(regulation_device_command.skip_reason),
-                current_ac_mode=self._state(self.entities.ac_mode),
+                current_ac_mode=current_ac_mode,
                 command_ac_mode=str(ac_mode),
                 profile=profile,
                 grid=grid_history_state,
@@ -10889,7 +11018,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # an update/restart in an already active standby safe.
                 if not bool(self._persist.get("manual_standby_stop_applied")):
                     standby_direction = active_power_direction(
-                        current_ac_mode=self._state(self.entities.ac_mode),
+                        current_ac_mode=current_ac_mode,
                         last_ac_mode=self._persist.get("last_set_mode"),
                         current_input_limit_w=_to_float(
                             self._state(self.entities.input_limit), 0.0
@@ -11227,6 +11356,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 pv_w=float(pv_w),
                 house_load_w=float(house_load),
                 battery_discharge_w=float(battery_discharge_w),
+                battery_charge_w=float(battery_charge_w),
                 last_output_w=float(
                     self._persist.get("last_set_output_w", 0.0)
                     or 0.0
