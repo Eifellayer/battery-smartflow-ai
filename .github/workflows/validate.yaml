@@ -18,7 +18,11 @@ jobs:
       - name: Run HACS validation
         uses: hacs/action@main
         with:
-          category: integration 
+          category: integration
+          # Im Fork ausgenommen: Themen-Schlagworte sind hier bewusst
+          # nicht gesetzt und Issues abgeschaltet. Für den Betrieb ohne Bedeutung.
+          ignore: topics issues
+          comment: false
 
       # 2. Hassfest-Prüfungen
       # NEU: Verwendet die offizielle HA-Action, um Installationsfehler zu vermeiden.
