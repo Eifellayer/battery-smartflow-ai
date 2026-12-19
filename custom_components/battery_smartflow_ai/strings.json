@@ -668,6 +668,11 @@
     "group_objective": {"options": {"near_zero": "Self-consumption / near zero", "peak_shaving": "Peak shaving", "pv_storage": "Store PV surplus", "ups_price_arbitrage": "UPS price arbitrage"}}
   },
   "entity": {
+    "switch": {
+      "long_term_storage_enabled": {
+        "name": "Long-term storage (pre-charge from price forecast)"
+      }
+    },
     "select": {
       "ai_mode": {
         "name": "Operating mode",
@@ -1266,6 +1271,18 @@
       },
       "next_action_time": {
         "name": "Next action start time"
+      },
+      "long_term_storage": {
+        "name": "Long-term storage",
+        "state": {
+          "off": "Off",
+          "no_forecast": "No price forecast",
+          "inactive": "Not needed",
+          "planned": "Pre-charge planned",
+          "charging": "Pre-charging for a pricier day",
+          "holding": "Holding charge for a pricier day",
+          "discharging": "Releasing pre-charge"
+        }
       },
       "house_load": {
         "name": "House load"

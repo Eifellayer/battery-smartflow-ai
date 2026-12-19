@@ -180,6 +180,14 @@ Im Automatikmodus kann eine aktive Gruppe mit dem Ziel **Eigenverbrauch / nahe 0
 
 Unter **Energie → Strompreisvorschau** zeigt das Portal die veröffentlichten Bezugspreise mit günstigstem und teuerstem Zeitraum. Die Tabelle markiert alle Zeiträume aus dem aktiven Lade- und Entladeplan. Wenn die bisherige Preisregelung aktiv ist, kennzeichnet das Portal geeignete Zeiträume als **Entladen möglich**. Ob das tatsächlich passiert, hängt von Hausverbrauch, Ladezustand und Schutzgrenzen ab. Eine laufende Entladung der Gruppe wird anhand der gemessenen Leistung angezeigt.
 
+#### Langzeitspeicher (Vorladen mit Preisprognose)
+
+Die normale Planung sieht nur die veröffentlichten Preise, meist bis zum nächsten Abend. Mit dem Schalter **Langzeitspeicher (Vorladen mit Preisprognose)** darf ein Gruppenmitglied, das in dieser Planung ganz ungenutzt bliebe, mit einer Preisprognose über bis zu vier Tage planen. Lohnt es sich laut Prognose, jetzt zu laden und die Energie an einem späteren, teureren Tag abzugeben, lädt der Akku vor und hält die Ladung bis dahin. Gerechnet wird mit dem Wirkungsgrad des Geräts, dem eingestellten Mindest-Preisabstand und 1 Prozent Standverlust je Tag. Die Prognose wird vorsichtig bewertet: Einkauf zum oberen, Verbrauch zum unteren Rand der Prognose, und je kWh müssen mindestens 3 Cent Gewinn übrig bleiben.
+
+Als Prognose sucht BSFAI selbst einen Sensor mit einer Preisreihe über die veröffentlichten Preise hinaus (zum Beispiel aus einer Spotpreis-Prognose-Integration mit dem Attribut `prices` oder `raw_forecast`). Großhandelspreise rechnet BSFAI über die Zeiträume mit bekannten Tarifpreisen auf den eigenen Tarif um. Die Funktion arbeitet nur im Winterbetrieb und ist zunächst ausgeschaltet.
+
+Der Sensor **Langzeitspeicher** zeigt den Stand: *Ausgeschaltet*, *Keine Preisprognose*, *Nicht nötig*, *Vorladen geplant*, *Lädt vor für teureren Tag*, *Hält Ladung für teureren Tag* oder *Gibt Vorladung ab*. In den Attributen stehen das Gerät, die geplante Abgabe und der erwartete Gewinn. Unter **Übersicht → Systemzustand** erklärt ein Hinweis, warum ein voller Akku gerade nicht entlädt. Schaltest du die Funktion aus, gilt sofort wieder die normale Planung.
+
 | Entladeziel der Gruppe | Führendes Gerät | Zweites Gerät |
 | ---: | ---: | ---: |
 | 500 W | 500 W | 0 W |

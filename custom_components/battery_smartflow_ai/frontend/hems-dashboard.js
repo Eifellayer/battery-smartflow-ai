@@ -1352,11 +1352,29 @@ class BatterySmartFlowDashboard extends HTMLElement {
         ...(lowPrice ? [[price, "health_import_price"], [threshold, "health_discharge_threshold"]] : []),
       ].filter(([entity]) => entity && Number.isFinite(Number(entity.state)))
         .map(([entity, key]) => `${this._t(key)}: ${this._value(entity)}`);
+      // Eifellayer: Langzeitspeicher erklären, sonst wirkt ein voller Akku,
+      // der nicht entlädt, wie ein Fehler.
+      const longTerm = state("long_term_storage");
+      let longTermNotice = "";
+      if (["planned", "charging", "holding", "discharging"].includes(longTerm?.state)) {
+        const members = longTerm.attributes?.members || {};
+        const starts = Object.values(members).map((item) => item?.discharge_from)
+          .filter((iso) => iso && Number.isFinite(Date.parse(iso))).sort();
+        const format = new Intl.DateTimeFormat(this._hass?.locale?.language, {
+          weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+          timeZone: this._hass?.config?.time_zone || undefined,
+        });
+        longTermNotice = this._t(`health_long_term_${longTerm.state}`)
+          .replace("{members}", Object.keys(members).join(", ") || this._t("system"))
+          .replace("{from}", starts.length ? format.format(new Date(starts[0])) : "–");
+      }
+      const shownNotice = [notice && !notice.startsWith("health_dispatch_") ? notice : "", longTermNotice]
+        .filter(Boolean).join(" ");
       return [{
         title: allocation?.group_name || entry.system,
         summary, values, blocked, nextAction,
-        notice: notice && !notice.startsWith("health_dispatch_") ? notice : "",
-        severity: blocked ? "attention" : notice ? "info" : "ok",
+        notice: shownNotice,
+        severity: blocked ? "attention" : shownNotice ? "info" : "ok",
         priceUnit: price?.attributes?.unit_of_measurement,
       }];
     });

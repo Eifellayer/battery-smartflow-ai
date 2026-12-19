@@ -485,6 +485,11 @@
     }
   },
   "entity": {
+    "switch": {
+      "long_term_storage_enabled": {
+        "name": "Stockage longue durée (précharge selon prévision de prix)"
+      }
+    },
     "select": {
       "ai_mode": {
         "name": "Mode de fonctionnement",
@@ -1064,6 +1069,18 @@
       },
       "next_action_time": {
         "name": "Heure de démarrage de la prochaine action"
+      },
+      "long_term_storage": {
+        "name": "Stockage longue durée",
+        "state": {
+          "off": "Désactivé",
+          "no_forecast": "Pas de prévision de prix",
+          "inactive": "Pas nécessaire",
+          "planned": "Précharge prévue",
+          "charging": "Précharge pour un jour plus cher",
+          "holding": "Garde la charge pour un jour plus cher",
+          "discharging": "Restitue la précharge"
+        }
       },
       "house_load": {
         "name": "Charge maison"

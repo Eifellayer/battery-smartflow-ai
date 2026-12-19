@@ -64,6 +64,7 @@ from .core.full_charge_maintenance import (
 )
 from .core.models import ValueValidity
 from .device_profiles import DEVICE_PROFILES
+from .long_term_storage import LONG_TERM_STATES
 from .diagnostic_values import (
     safe_diagnostic_sensor_value,
     smart_mode_state,
@@ -693,6 +694,15 @@ _SENSOR_DESCRIPTIONS: tuple[ZendureSensorEntityDescription, ...] = (
         runtime_key="next_action_time",
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:clock-start",
+    ),
+    # Eifellayer: Langzeitspeicher (Vorladen mit Preisprognose)
+    ZendureSensorEntityDescription(
+        key="long_term_storage",
+        translation_key="long_term_storage",
+        runtime_key="long_term_storage",
+        device_class=SensorDeviceClass.ENUM,
+        options=LONG_TERM_STATES,
+        icon="mdi:battery-clock-outline",
     ),
     
     ZendureSensorEntityDescription(
@@ -2753,6 +2763,9 @@ class ZendureSmartFlowSensor(CoordinatorEntity, SensorEntity):
         if self.entity_description.runtime_key == "next_action_state":
             details = (self.coordinator.data or {}).get("details") or {}
             return details.get("operation_plan")
+        if self.entity_description.runtime_key == "long_term_storage":
+            details = (self.coordinator.data or {}).get("details") or {}
+            return details.get("long_term_storage_attributes")
         if self.entity_description.runtime_key == "shadow_allocation_status":
             details = (self.coordinator.data or {}).get("details") or {}
             return details.get("shadow_allocation")

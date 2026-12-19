@@ -37,6 +37,7 @@ def bootstrap() -> None:
     class Platform(str, Enum):
         SENSOR = "sensor"
         SELECT = "select"
+        SWITCH = "switch"
         NUMBER = "number"
 
     ha_const.Platform = Platform

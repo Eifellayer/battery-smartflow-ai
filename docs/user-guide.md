@@ -175,6 +175,12 @@ Allocation is staged. Suppose two devices can each discharge at 800 W and their 
 
 These figures are proposed targets. Device limits, SoC limits and shared circuit limits can restrict the allocation. Compare the group target with the proposed total in the preview to see how much could be assigned.
 
+### Long-term storage (pre-charge from a price forecast)
+
+The regular cost plan only sees the published prices, usually until the next evening. With the switch **Long-term storage (pre-charge from price forecast)**, a group member that would otherwise stay unused may plan up to four days ahead with a price forecast. If the forecast shows that charging now and releasing the energy on a later, pricier day pays off, the battery pre-charges and keeps the charge until then. The calculation includes the device efficiency, the configured minimum price spread and a standby loss of 1 percent per day. The forecast is used cautiously (purchases at its upper, use at its lower range), and at least 3 cents per kWh must remain.
+
+BSFAI looks for a sensor with a price series beyond the published prices (for example a spot price forecast integration with a `prices` or `raw_forecast` attribute) and maps wholesale prices onto the own tariff using the periods with known tariff prices. The feature only works in winter mode and is off by default. The **Long-term storage** sensor shows the current state, and the system health panel explains why a full battery does not discharge yet.
+
 
 ## The BSFAI Portal
 

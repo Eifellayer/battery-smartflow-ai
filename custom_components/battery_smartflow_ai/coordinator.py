@@ -168,16 +168,29 @@ from .hardware.shelly_3em import (
 from .forecast import async_build_forecast_summary
 from .core.economic_schedule import EconomicBattery, plan_economic_dispatch, plan_split_economic_dispatch
 from .economic_planning import economic_slots, import_price_preview
+from .long_term_storage import (
+    CONF_LONG_TERM_PRICE_FORECAST_ENTITY,
+    CONF_LONG_TERM_STORAGE_ENABLED,
+    LONG_TERM_HORIZON_HOURS,
+    PERSIST_LONG_TERM_MEMBERS,
+    calibrate,
+    find_forecast_entity,
+    forecast_slots,
+    parse_price_forecast,
+    plan_long_term_storage,
+)
 from .group_grid_charging import (
     eligible_grid_charge_members, member_grid_charge_policy, summer_grid_charge_budget_kwh,
 )
 from .group_handover import handover_barrier_devices
 from .group_surplus import pv_passthrough_outputs, surplus_redirect_targets
 from .planned_loads import (
-    describe_intervals, parse_planned_loads, parse_power_w, planned_load_intervals, update_average,
+    describe_intervals, parse_planned_loads, parse_power_w, planned_energy_kwh,
+    planned_load_intervals, update_average,
 )
 from .group_charge_diagnostics import active_dispatch_index, evaluate_member, member_charge_windows
 from .learned_planning import (
+    expected_consumption_until,
     LearningSample,
     LearningChargePowerSample,
     MIN_LEARNED_CHARGE_POWER_SAMPLE_W,
@@ -1552,6 +1565,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> tuple[dict[str, Any] | None, float | None]:
         """Plan Automatic near-zero dispatch and keep incomplete input in preview."""
 
+        self._long_term_storage_info = None
+
         from .const import CONF_ELECTRICAL_TOPOLOGY
         from .electrical_topology import normalize_electrical_topology
         from .shadow_allocator import ShadowDevice, allocate_staged_efficiency
@@ -1760,6 +1775,12 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 plan_split_economic_dispatch, slots, planned_batteries,
                 max_input_w=max_input_w, max_output_w=max_output_w, export_price=export_price,
             ))
+            schedule, self._long_term_storage_info = await self._long_term_storage_plan(
+                ctx, slots, planned_batteries, schedule, snapshots,
+                max_input_w=max_input_w, max_output_w=max_output_w, export_price=export_price,
+                load_model=load_model if learned_ready else None,
+                forecast_base_load_w=forecast_base_load_w, planned=planned,
+            )
         else:
             schedule = await self.hass.async_add_executor_job(partial(
                 plan_economic_dispatch, slots,
@@ -1779,6 +1800,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if summer_grid_charge:
             summary["summer_grid_charge"] = summer_grid_charge
+        long_term_info = getattr(self, "_long_term_storage_info", None)
+        if batteries and isinstance(long_term_info, Mapping) and long_term_info.get("members"):
+            summary["long_term_storage"] = long_term_info
         if planned:
             summary["planned_loads"] = describe_intervals(planned, self._planned_load_names())
         for field, devices_field in (
@@ -1844,6 +1868,80 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
         self._economic_member_charge_windows = member_windows
         return summary, power_w
+
+    async def _long_term_storage_plan(
+        self, ctx, slots, batteries, schedule, snapshots, *, max_input_w, max_output_w,
+        export_price, load_model, forecast_base_load_w, planned,
+    ):
+        """Eifellayer: Langzeitspeicher. Liefert den (ggf. erweiterten) Plan und den Status."""
+
+        options = self.entry.options
+        saved = self._persist.get(PERSIST_LONG_TERM_MEMBERS)
+        latched = dict(saved) if isinstance(saved, Mapping) else {}
+        if not options.get(CONF_LONG_TERM_STORAGE_ENABLED, False):
+            self._persist.pop(PERSIST_LONG_TERM_MEMBERS, None)
+            return schedule, {"state": "off"}
+        if ctx.season != "winter":
+            # Ohne Solarprognose über mehrere Tage nur im Winterbetrieb.
+            self._persist.pop(PERSIST_LONG_TERM_MEMBERS, None)
+            return schedule, {"state": "inactive", "detail": "not_winter"}
+        entity_id = options.get(CONF_LONG_TERM_PRICE_FORECAST_ENTITY) or None
+        if entity_id is None:
+            found_at, found = getattr(self, "_long_term_forecast_lookup", (None, None))
+            if found_at is None or (ctx.now - found_at).total_seconds() > 3600 or (
+                found is not None and self.hass.states.get(found) is None
+            ):
+                found = find_forecast_entity(self.hass.states.async_all("sensor"))
+                self._long_term_forecast_lookup = (ctx.now, found)
+            entity_id = found
+        state = self.hass.states.get(entity_id) if entity_id else None
+        points = parse_price_forecast(state.attributes) if state is not None else ()
+        calibration = calibrate(((slot.start, slot.price) for slot in slots), points)
+        until = ctx.now + timedelta(hours=LONG_TERM_HORIZON_HOURS)
+
+        def load_kwh(start, end):
+            hours = (end - start).total_seconds() / 3600
+            base = (
+                expected_consumption_until(load_model, start, end)
+                if load_model is not None else forecast_base_load_w * hours / 1000
+            )
+            return base + planned_energy_kwh(planned, start, end)
+
+        extra = (
+            forecast_slots(slots[-1].end, points, calibration, until=until, load_kwh=load_kwh)
+            if calibration is not None else ()
+        )
+        if not extra:
+            # Ohne Prognose: gebundene Akkus fallen in die normale Planung zurück.
+            self._persist.pop(PERSIST_LONG_TERM_MEMBERS, None)
+            return schedule, {"state": "no_forecast", "forecast_entity": entity_id}
+        result = await self.hass.async_add_executor_job(partial(
+            plan_long_term_storage, slots, extra, batteries, schedule,
+            latched=latched.keys(), max_input_w=max_input_w, max_output_w=max_output_w,
+            export_price=export_price,
+        ))
+        now_text = dt_util.as_utc(ctx.now).isoformat()
+        self._persist[PERSIST_LONG_TERM_MEMBERS] = {
+            key: latched.get(key, now_text) for key in result.active
+        }
+        info = {
+            "state": result.state if result.active else "inactive",
+            "forecast_entity": entity_id,
+            "forecast_until": extra[-1].end.isoformat(),
+            "calibration": {
+                "offset": round(calibration.offset, 4),
+                "factor": round(calibration.factor, 4),
+                "points": calibration.points,
+            },
+        }
+        if result.active:
+            info["members"] = {
+                str(snapshots[key]["name"]) if key in snapshots else key: {
+                    **values, "since": self._persist[PERSIST_LONG_TERM_MEMBERS][key],
+                }
+                for key, values in result.active.items()
+            }
+        return result.schedule, info
 
     def _planned_load_names(self) -> dict[str, str]:
         names = {}
@@ -12712,6 +12810,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 price_preview["charge_opportunities"] = _charge_price_opportunities(
                     price_points, now, very_cheap_price, current_valley_threshold,
                 )
+            # Eifellayer: Langzeitspeicher für Dashboard und Sensor.
+            long_term_info = getattr(self, "_long_term_storage_info", None)
+            if not self.entry.options.get(CONF_LONG_TERM_STORAGE_ENABLED, False):
+                long_term_info = {"state": "off"}
+            elif not isinstance(long_term_info, Mapping) or not economic_plan:
+                long_term_info = {"state": "inactive", "detail": "no_group_plan"}
+            details["long_term_storage"] = long_term_info.get("state", "inactive")
+            details["long_term_storage_attributes"] = {
+                key: value for key, value in long_term_info.items() if key != "state"
+            }
             details["operation_plan"] = {
                 "charge": charge_plan,
                 "discharge": discharge_plan,

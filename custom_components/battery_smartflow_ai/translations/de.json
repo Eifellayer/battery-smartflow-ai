@@ -664,6 +664,11 @@
     "group_objective": {"options": {"near_zero": "Eigenverbrauch / nahe 0 W", "peak_shaving": "Lastspitzen kappen", "pv_storage": "PV-Überschuss speichern", "ups_price_arbitrage": "USV-Preis-Arbitrage"}}
   },
   "entity": {
+    "switch": {
+      "long_term_storage_enabled": {
+        "name": "Langzeitspeicher (Vorladen mit Preisprognose)"
+      }
+    },
     "select": {
       "ai_mode": {
         "name": "Betriebsmodus",
@@ -1244,6 +1249,18 @@
       },
       "next_action_time": {
         "name": "Startzeit nächste Aktion"
+      },
+      "long_term_storage": {
+        "name": "Langzeitspeicher",
+        "state": {
+          "off": "Ausgeschaltet",
+          "no_forecast": "Keine Preisprognose",
+          "inactive": "Nicht nötig",
+          "planned": "Vorladen geplant",
+          "charging": "Lädt vor für teureren Tag",
+          "holding": "Hält Ladung für teureren Tag",
+          "discharging": "Gibt Vorladung ab"
+        }
       },
       "house_load": {
         "name": "Hauslast"

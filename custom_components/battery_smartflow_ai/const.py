@@ -14,6 +14,7 @@ except ModuleNotFoundError as err:
         SENSOR = "sensor"
         NUMBER = "number"
         SELECT = "select"
+        SWITCH = "switch"
 
 # ==================================================
 # Integration meta
@@ -39,7 +40,7 @@ def virtual_device_model(language: str | None) -> str:
 
 INTEGRATION_MANUFACTURER = "PalmManiac"
 INTEGRATION_MODEL = "Home Assistant Integration"
-INTEGRATION_VERSION = "6.0.10-eifellayer.45"
+INTEGRATION_VERSION = "6.0.10-eifellayer.46"
 
 # V5 native Zendure discovery is observation-only in the first development
 # build. The App Token is account discovery material and must never be copied
@@ -70,6 +71,7 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.NUMBER,
     Platform.SELECT,
+    Platform.SWITCH,
 ]
 
 # ==================================================

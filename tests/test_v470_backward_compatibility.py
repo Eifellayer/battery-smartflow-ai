@@ -95,7 +95,7 @@ class ConfigEntryUpgradeCompatibilityTests(unittest.TestCase):
                 assert coordinator.entry is entry
                 assert coordinator.refreshed
                 assert hass.config_entries.forwarded == [
-                    (entry.entry_id, ("sensor", "number", "select"))
+                    (entry.entry_id, ("sensor", "number", "select", "switch"))
                 ]
 
                 # HA can retry overlapping setup during a multi-entry restart.

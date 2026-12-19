@@ -40,10 +40,18 @@ class EconomicSlot:
     end: datetime
     price: float
     net_load_kwh: float
+    # Eifellayer: Einkaufspreis, falls er vom Wert einer Entladung abweicht
+    # (Prognose-Abschnitte rechnen vorsichtig: teurer einkaufen, billiger
+    # verbrauchen). Ohne Angabe gilt ``price`` für beides.
+    purchase_price: float | None = None
 
     @property
     def hours(self) -> float:
         return (self.end - self.start).total_seconds() / 3600
+
+    @property
+    def buy_price(self) -> float:
+        return self.price if self.purchase_price is None else self.purchase_price
 
 
 @dataclass(frozen=True)
@@ -227,8 +235,14 @@ def plan_economic_dispatch(
 def plan_split_economic_dispatch(
     slots: Sequence[EconomicSlot], batteries: Sequence[EconomicBattery], *,
     max_input_w: float, max_output_w: float, export_price: float,
+    holding_loss_per_hour: float = 0.0,
 ) -> EconomicSchedule:
-    """Plan each battery's AC purchases against the same household demand."""
+    """Plan each battery's AC purchases against the same household demand.
+
+    ``holding_loss_per_hour`` (Eifellayer) bewertet Standverluste: Jede kWh,
+    die von einem Abschnitt in den nächsten gehalten wird, kostet diesen
+    Anteil ihres Werts je Stunde.
+    """
 
     if not slots or not batteries:
         return EconomicSchedule((), 0.0, 0.0)
@@ -275,7 +289,8 @@ def plan_split_economic_dispatch(
             for index, slot in enumerate(slots)
         ])
         for index in range(count - 1):
-            _add_edge(graph, base + index, base + index + 1, capacity, 0.0)
+            holding = max(0.0, holding_loss_per_hour) * slots[index].hours * max(0.0, slots[index].price)
+            _add_edge(graph, base + index, base + index + 1, capacity, holding)
 
     _send_profitable_flow(graph, source, sink)
     for edge in terminal_edges:
@@ -300,7 +315,7 @@ def plan_split_economic_dispatch(
         surplus = min(input_limit, max(0.0, -slot.net_load_kwh))
         grid_allowed = [
             battery.allow_grid_charge and not surplus and (
-                battery.max_grid_purchase_price is None or slot.price <= battery.max_grid_purchase_price
+                battery.max_grid_purchase_price is None or slot.buy_price <= battery.max_grid_purchase_price
             )
             for battery in batteries
         ]
@@ -325,11 +340,12 @@ def plan_split_economic_dispatch(
             solar_edges[offset].append(_add_edge(
                 graph, solar + index, node, limit, max(0.0, export_price) / eta,
             ))
-            cost = slot.price / eta
-            if slot.price > 0:
+            buy = slot.buy_price
+            cost = buy / eta
+            if buy > 0:
                 # At the chosen spread a purchase is eligible if it still saves
                 # money after physical losses. Do not count those losses twice.
-                cost = max(cost, slot.price * (1 + battery.minimum_spread_pct / 100) - 2 * _EPSILON)
+                cost = max(cost, buy * (1 + battery.minimum_spread_pct / 100) - 2 * _EPSILON)
             grid_origin = grid + index
             grid_limit = limit if grid_allowed[offset] else 0.0
             if battery.grid_charge_budget_kwh is not None:
