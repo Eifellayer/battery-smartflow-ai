@@ -2409,6 +2409,10 @@ Oberes Ladeziel.
 
 Untere Schutzgrenze.
 
+In einer aktiven Gruppe mit dem Ziel **Eigenverbrauch / nahe 0 W** gibt es zusätzlich je System **SoC Minimum im Winter – <Gerät>**. Dieser Wert ersetzt das gemeinsame SoC Minimum für dieses eine System, solange der **Regelungskontext** auf *Winter* steht. Das ist zum Beispiel für einen Akku sinnvoll, der kalt steht oder im Winter lange ungenutzt bleibt. Steht der Kontext wieder auf *Sommer*, gilt automatisch das gemeinsame SoC Minimum. Ohne eigenen Wert zeigt der Regler das gemeinsame SoC Minimum an und ändert nichts.
+
+Die Grenze stoppt nur das Entladen. Liegt der Ladestand beim Einstellen schon darunter, wird deshalb nicht sofort geladen; der Akku wartet auf die nächste geplante Ladung oder auf Sonne.
+
 ---
 
 ## Anzahl Akku-Packs

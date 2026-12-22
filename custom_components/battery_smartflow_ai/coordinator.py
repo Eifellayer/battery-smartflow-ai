@@ -225,6 +225,7 @@ from .battery_protection import (
     next_cell_voltage_discharge_lock_state,
     next_cell_voltage_emergency_state,
 )
+from .winter_soc_minimum import winter_soc_minimums
 from .charge_economics import (
     add_charge_evidence,
     classify_charge_pricing,
@@ -846,7 +847,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(members, Sequence) or isinstance(members, (str, bytes)):
             members = ()
         members = tuple(member for member in members if isinstance(member, str))
-        snapshots = runtime.shadow_allocation_snapshots(
+        snapshots = self._member_allocation_snapshots(
+            runtime,
             reserve_soc_pct=effective_reserve_soc,
             maximum_soc_pct=effective_maximum_soc,
         )
@@ -1181,6 +1183,35 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             held["_member_limits_w"] = dict(cached_limits)
         return held, cached_power
 
+    def _winter_member_minimums(self) -> dict[str, float]:
+        """Eifellayer: Wintergrenzen je Gruppenmitglied, leer außerhalb des Winterbetriebs."""
+
+        if self._persist.get("season_mode", "winter") != "winter":
+            return {}
+        runtime = getattr(self, "native_zendure", None)
+        entry = getattr(self, "entry", None)
+        return winter_soc_minimums(
+            getattr(entry, "options", None),
+            getattr(runtime, "selected_device_id", None),
+        )
+
+    def _member_allocation_snapshots(self, runtime: Any, **limits: float):
+        """Snapshots with the SoC minimum that applies to each member.
+
+        The passed reserve can already be the selected device's own winter
+        minimum, so the other members fall back to the common setting.
+        """
+
+        snapshots = runtime.shadow_allocation_snapshots(**limits)
+        minimums = self._winter_member_minimums()
+        if not minimums:
+            return snapshots
+        common = float(self._get_setting(SETTING_SOC_MIN, DEFAULT_SOC_MIN))
+        return tuple(
+            {**item, "reserve_soc_pct": minimums.get(item["device_id"], common)}
+            for item in snapshots
+        )
+
     def _group_discharge_soc(
         self, runtime: Any, selected_soc: float, soc_min: float,
     ) -> tuple[float, str | None]:
@@ -1188,6 +1219,10 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Without an active group this is the selected device's SoC. Members
         without a fresh, valid SoC reading are ignored.
+
+        With individual winter minimums the member with the largest reserve
+        above its own minimum counts. Its SoC is shifted so that callers can
+        keep comparing it with ``soc_min``.
         """
 
         selected_id = getattr(runtime, "selected_device_id", None)
@@ -1202,12 +1237,19 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             states = runtime.fresh_device_state_map()
         except (AttributeError, TypeError, ValueError):
             return selected_soc, selected_id
+        minimums = self._winter_member_minimums()
+        common = (
+            float(self._get_setting(SETTING_SOC_MIN, DEFAULT_SOC_MIN))
+            if minimums else float(soc_min)
+        )
         best_soc, best_id = selected_soc, selected_id
         for member in members:
             reading = getattr(states.get(member), "soc_pct", None)
             value = _to_float(reading.value) if reading is not None and reading.valid else None
             if value is None or not math.isfinite(value) or not 0.0 <= value <= 100.0:
                 continue
+            if minimums:
+                value += float(soc_min) - minimums.get(member, common)
             if value > best_soc:
                 best_soc, best_id = value, member
         return best_soc, best_id
@@ -1259,7 +1301,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not price_points or not hasattr(runtime, "shadow_allocation_snapshots"):
             return {}
         try:
-            snapshots = runtime.shadow_allocation_snapshots(
+            snapshots = self._member_allocation_snapshots(
+                runtime,
                 reserve_soc_pct=reserve_soc_pct,
                 maximum_soc_pct=maximum_soc_pct,
             )
@@ -1521,7 +1564,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if len(members) < 2:
             return None
         try:
-            snapshots = runtime.shadow_allocation_snapshots(
+            snapshots = self._member_allocation_snapshots(
+                runtime,
                 reserve_soc_pct=reserve_soc_pct,
                 maximum_soc_pct=maximum_soc_pct,
             )
@@ -1609,7 +1653,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return {"status": "topology_missing"}, None
         snapshots = {
             item["device_id"]: item
-            for item in runtime.shadow_allocation_snapshots(
+            for item in self._member_allocation_snapshots(
+                runtime,
                 reserve_soc_pct=ctx.soc_min, maximum_soc_pct=ctx.soc_max,
             )
             if item["device_id"] in members
@@ -2230,7 +2275,8 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if base_reserve_soc >= base_maximum_soc:
                 return ("group_ups_soc_bounds_invalid", None)
-        snapshots = runtime.shadow_allocation_snapshots(
+        snapshots = self._member_allocation_snapshots(
+            runtime,
             reserve_soc_pct=base_reserve_soc,
             maximum_soc_pct=base_maximum_soc,
         )
@@ -8034,6 +8080,11 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             soc_min = self._get_setting(
                 SETTING_SOC_MIN,
                 profile.get("SOC_MIN", DEFAULT_SOC_MIN),
+            )
+            # Eifellayer: Im Winterbetrieb zählt für das Steuergerät einer
+            # Gruppe seine eigene Untergrenze.
+            soc_min = self._winter_member_minimums().get(
+                getattr(native_runtime, "selected_device_id", None), soc_min
             )
             soc_max = self._get_setting(
                 SETTING_SOC_MAX,

@@ -2369,6 +2369,8 @@ Upper charging target.
 
 Lower protection limit.
 
+An active group with the objective **Self-consumption / near zero** also offers **SoC Minimum im Winter – <device>** for each system. While the control context is *winter*, this value replaces the common SoC minimum for that system; in *summer* the common value applies again. Without its own value the control shows the common SoC minimum and changes nothing. The limit only stops discharging and does not trigger a charge.
+
 ---
 
 ## Number of battery packs

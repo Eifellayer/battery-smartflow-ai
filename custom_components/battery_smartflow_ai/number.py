@@ -57,6 +57,7 @@ from .factor_display import (
     valley_factor_to_discount_pct,
 )
 from .price_currency import price_input_profile
+from .winter_soc_minimum import MAX_WINTER_SOC_MINIMUM_PCT, MEMBER_WINTER_SOC_MINIMUMS
 from .group_grid_charging import (
     MAX_GRID_CHARGE_SPREAD_PCT,
     MEMBER_GRID_CHARGE_SPREADS,
@@ -315,6 +316,7 @@ async def async_setup_entry(
         objective=GROUP_OBJECTIVE_NEAR_ZERO,
     )
     if native and len(members) > 1:
+        add_entities(MemberWinterSocMinimum(entry, coordinator, device_id) for device_id in members)
         policies = member_grid_charge_policy(entry.options, members, DEFAULT_PROFIT_MARGIN_PCT)
         add_entities(MemberGridChargeSpread(entry, coordinator, device_id) for device_id in policies)
 
@@ -461,5 +463,54 @@ class MemberGridChargeSpread(NumberEntity):
         spreads[self._device_id] = value
         self.hass.config_entries.async_update_entry(
             self._entry, options={**options, MEMBER_GRID_CHARGE_SPREADS: spreads},
+        )
+        self.async_write_ha_state()
+
+
+class MemberWinterSocMinimum(NumberEntity):
+    """Eigene Untergrenze eines Gruppenmitglieds im Winterbetrieb.
+
+    Ohne eigenen Wert gilt das gemeinsame SoC-Minimum.
+    """
+
+    _attr_has_entity_name = True
+    _attr_native_min_value = 0
+    _attr_native_max_value = MAX_WINTER_SOC_MINIMUM_PCT
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = "%"
+    _attr_mode = "box"
+    _attr_icon = "mdi:snowflake-thermometer"
+
+    def __init__(self, entry, coordinator, device_id: str) -> None:
+        self._entry = entry
+        self._coordinator = coordinator
+        self._device_id = device_id
+        setups = entry.options.get(CONF_NATIVE_ZENDURE_DEVICE_SETUPS) or {}
+        record = setups.get("devices", {}).get(device_id, {})
+        label = record.get("display_name") or record.get("model") or "Zendure"
+        digest = hashlib.sha256(device_id.encode()).hexdigest()[:12]
+        self._attr_name = f"SoC Minimum im Winter – {label}"
+        self._attr_unique_id = f"{entry.entry_id}_winter_soc_minimum_{digest}"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}}
+
+    def _saved(self) -> dict:
+        saved = self._entry.options.get(MEMBER_WINTER_SOC_MINIMUMS)
+        return dict(saved) if isinstance(saved, Mapping) else {}
+
+    @property
+    def native_value(self) -> float:
+        value = self._saved().get(self._device_id)
+        if value is None:
+            value = self._coordinator.runtime_settings.get(SETTING_SOC_MIN, DEFAULT_SOC_MIN)
+        return float(value)
+
+    async def async_set_native_value(self, value: float) -> None:
+        value = min(self.native_max_value, max(self.native_min_value, float(value)))
+        self.hass.config_entries.async_update_entry(
+            self._entry,
+            options={
+                **self._entry.options,
+                MEMBER_WINTER_SOC_MINIMUMS: {**self._saved(), self._device_id: value},
+            },
         )
         self.async_write_ha_state()
