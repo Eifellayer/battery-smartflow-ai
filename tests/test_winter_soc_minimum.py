@@ -96,9 +96,11 @@ def test_allocation_skips_only_the_member_below_its_own_minimum() -> None:
             max_discharge_w=800.0, circuit_ids=(),
         ) for key in (HYPER, SF800)
     ))
+    # Der Verteiler meldet Beträge ohne Vorzeichen, die Richtung steht extra.
+    assert result.direction == "discharge"
     power = {item["device_id"]: item["proposed_power_w"] for item in result.devices}
     assert power[HYPER] == 0.0
-    assert power[SF800] == -500.0
+    assert power[SF800] == 500.0
 
 
 def test_saved_values_are_validated() -> None:
@@ -106,3 +108,10 @@ def test_saved_values_are_validated() -> None:
     assert winter_soc_minimums(_options({HYPER: float("nan")}), HYPER) == {}
     assert winter_soc_minimums(_options({HYPER: 10}, control_enabled=False), HYPER) == {}
     assert winter_soc_minimums(None, HYPER) == {}
+
+
+def test_coordinator_without_persisted_state_uses_the_common_minimum() -> None:
+    coordinator, runtime = _setup({HYPER: 50.0, SF800: 50.0}, {HYPER: 10.0})
+    del coordinator._persist
+    assert coordinator._winter_member_minimums() == {}
+    assert _reserves(coordinator, runtime, 5.0) == {HYPER: 5.0, SF800: 5.0}

@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any, Mapping
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -1186,7 +1186,10 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _winter_member_minimums(self) -> dict[str, float]:
         """Eifellayer: Wintergrenzen je Gruppenmitglied, leer außerhalb des Winterbetriebs."""
 
-        if self._persist.get("season_mode", "winter") != "winter":
+        persist = getattr(self, "_persist", None)
+        if not isinstance(persist, Mapping):
+            return {}
+        if persist.get("season_mode", "winter") != "winter":
             return {}
         runtime = getattr(self, "native_zendure", None)
         entry = getattr(self, "entry", None)
@@ -3138,6 +3141,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return _unsubscribe
 
+    @callback
     def _handle_grid_state_change(self, event) -> None:
         """Queue a regulation refresh only when a selected grid value changes."""
 
@@ -3151,6 +3155,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._queue_grid_event_refresh()
 
+    @callback
     def _flush_grid_event_refresh(self, _now) -> None:
         """Run one coalesced refresh for the latest grid reading."""
 
@@ -3159,9 +3164,7 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._grid_refresh_pending = False
         self._grid_last_refresh_monotonic = self._clock.monotonic()
-        # Grid state callbacks can be delivered from a worker thread. Use the
-        # thread-safe Home Assistant scheduler and pass the coroutine function
-        # itself so the coroutine is only created on HA's event loop.
+        # Schedule the refresh coroutine on Home Assistant's event loop.
         self.hass.add_job(self.async_request_refresh)
 
     async def async_initialize_direct_shelly_grid(self) -> None:
