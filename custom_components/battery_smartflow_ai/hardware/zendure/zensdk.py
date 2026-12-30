@@ -95,8 +95,15 @@ async def async_write_zensdk_properties(
     *,
     timeout: float = DEFAULT_ZENSDK_TIMEOUT,
     address_override: str | None = None,
+    preferred_address_source: str | None = None,
 ) -> ZenSdkWriteResult:
-    """Write one command group; never retry a request with ambiguous delivery."""
+    """Write one command group; never retry a request with ambiguous delivery.
+
+    Fork: ``preferred_address_source`` names the route that last answered a
+    read (zum Beispiel ``derived_local_hostname``). Dieser Weg wird zuerst
+    benutzt, damit Befehle nicht an einer nicht mehr erreichbaren Adresse
+    hängen bleiben, während das Lesen längst über einen anderen Weg läuft.
+    """
 
     property_names = frozenset(properties)
     direction_names = frozenset(
@@ -155,6 +162,7 @@ async def async_write_zensdk_properties(
     )
     if not addresses:
         return ZenSdkWriteResult(False, None, "no_local_address")
+    addresses = _prefer_address_source(addresses, preferred_address_source)
     started = time.monotonic()
     for index, (source, host) in enumerate(addresses):
         try:
@@ -194,6 +202,22 @@ async def async_write_zensdk_properties(
                 error_type=type(error).__name__,
                 elapsed_seconds=round(time.monotonic() - started, 3),
             )
+
+
+def _prefer_address_source(
+    addresses: tuple[tuple[str, str], ...],
+    preferred_source: str | None,
+) -> tuple[tuple[str, str], ...]:
+    """Move the route that last answered a read to the front (Fork)."""
+
+    if not preferred_source:
+        return addresses
+    preferred = tuple(item for item in addresses if item[0] == preferred_source)
+    if not preferred:
+        return addresses
+    return preferred + tuple(
+        item for item in addresses if item[0] != preferred_source
+    )
 
 
 def _is_pre_send_connector_error(error: Exception) -> bool:

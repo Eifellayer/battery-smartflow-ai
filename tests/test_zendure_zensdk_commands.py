@@ -92,6 +92,37 @@ def output_command(value=301):
 
 
 class ZenSdkCommandAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_adapter_writes_to_the_route_that_last_answered_reads(self):
+        # Regressionstest zur hängenden Notladung: Schreiben folgt dem Weg,
+        # über den das Gerät zuletzt erfolgreich gelesen wurde.
+        data = await make_bootstrap()
+        calls = []
+        manager = NativeCommandVerificationManager()
+
+        async def post(url, **kwargs):
+            calls.append(url)
+            if "192.168.1.44" in url:
+                raise TimeoutError
+            return Response({"success": True}, 200)
+
+        adapter = ZendureZenSdkCommandAdapter(
+            data,
+            post,
+            manager,
+            clock=lambda: NOW,
+            preferred_address_source=lambda device_id: (
+                "derived_local_hostname" if device_id == DEVICE else None
+            ),
+        )
+        result = await adapter.execute(authorized(output_command()))
+
+        self.assertEqual(result.status, ZenSdkCommandStatus.SENT)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].endswith(".local/properties/write"))
+        self.assertEqual(
+            adapter.diagnostics()["address_source"], "derived_local_hostname"
+        )
+
     async def test_adapter_uses_the_selected_devices_configured_address(self):
         data = await make_bootstrap()
         calls = []

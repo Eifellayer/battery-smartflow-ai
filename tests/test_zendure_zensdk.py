@@ -707,6 +707,56 @@ class ZenSdkReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.error_type, "TimeoutError")
         self.assertIsNotNone(result.elapsed_seconds)
 
+    async def test_write_prefers_address_that_last_answered_reads(self):
+        # Regressionstest: Nach einer Netzstörung antwortete das Gerät nur
+        # noch über den lokalen Hostnamen. Das Lesen wich dorthin aus, das
+        # Schreiben ging aber stur an die alte IP aus der Geräteliste, lief
+        # in eine Zeitüberschreitung und scheiterte stundenlang.
+        data = await make_bootstrap()
+        calls = []
+
+        async def post(url, **_kwargs):
+            calls.append(url)
+            if "192.168.1.44" in url:
+                raise TimeoutError
+            return Response({"success": True}, 200)
+
+        result = await async_write_zensdk_properties(
+            data,
+            "cloud_mqtt:device-real-1",
+            {"outputLimit": 1},
+            1,
+            post,
+            preferred_address_source="derived_local_hostname",
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(result.address_source, "derived_local_hostname")
+        self.assertEqual(
+            calls,
+            ["http://zendure-SolarFlow2400AC-serial-real-1.local/properties/write"],
+        )
+
+    async def test_unknown_preferred_source_keeps_default_order(self):
+        data = await make_bootstrap()
+        calls = []
+
+        async def post(url, **_kwargs):
+            calls.append(url)
+            return Response({"success": True}, 200)
+
+        result = await async_write_zensdk_properties(
+            data,
+            "cloud_mqtt:device-real-1",
+            {"outputLimit": 1},
+            1,
+            post,
+            preferred_address_source="configured_ip",
+        )
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(calls, ["http://192.168.1.44/properties/write"])
+
     async def test_reads_private_ip_and_returns_transport_tagged_report(self):
         data = await make_bootstrap()
         requested = []

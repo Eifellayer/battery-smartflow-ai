@@ -147,14 +147,27 @@ class ZendureZenSdkCommandAdapter:
         *,
         clock: Callable[[], datetime] | None = None,
         address_overrides: Mapping[str, str] | None = None,
+        preferred_address_source: Callable[[str], str | None] | None = None,
     ) -> None:
         self._bootstrap = bootstrap
+        # Fork: liefert je Gerät den Weg, über den zuletzt erfolgreich
+        # gelesen wurde. Schreiben nimmt diesen Weg zuerst.
+        self._preferred_address_source = preferred_address_source
         self._post_json = post_json
         self._verification = verification
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._address_overrides = dict(address_overrides or {})
         self._request_id = 0
         self._last_diagnostics: dict[str, object] | None = None
+
+    def _preferred_source(self, device_id: str) -> str | None:
+        if self._preferred_address_source is None:
+            return None
+        try:
+            source = self._preferred_address_source(device_id)
+        except Exception:  # noqa: BLE001 - Hinweis darf Schreiben nie stören
+            return None
+        return source if isinstance(source, str) else None
 
     def diagnostics(self) -> dict[str, object] | None:
         """Return the latest payload-free, privacy-safe ZenSDK write result."""
@@ -210,6 +223,7 @@ class ZendureZenSdkCommandAdapter:
             write.request_id,
             self._post_json,
             address_override=self._address_overrides.get(authorized.device_id),
+            preferred_address_source=self._preferred_source(authorized.device_id),
         )
         self._last_diagnostics = {
             "recorded_at": self._clock(),

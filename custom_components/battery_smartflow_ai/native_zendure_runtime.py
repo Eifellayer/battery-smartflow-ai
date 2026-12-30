@@ -1983,6 +1983,7 @@ class NativeZendureRuntime:
                 self._post_zensdk_write,
                 self._command_verification,
                 address_overrides=self._zensdk_address_overrides,
+                preferred_address_source=self._zensdk_last_success_source.get,
             )
             zensdk = await async_read_zensdk_reports(
                 bootstrap,
