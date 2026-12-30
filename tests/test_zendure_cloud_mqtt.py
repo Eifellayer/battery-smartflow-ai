@@ -524,6 +524,8 @@ class CloudMqttTransportTests(unittest.IsolatedAsyncioTestCase):
             public,
             {
                 "async_execute_authorized",
+                # Wiederholt nur Abo und getAll nach einer Wiederverbindung.
+                "async_ensure_connection",
                 # Read-only: sends only the allow-listed getAll state request.
                 "async_refresh_quiet_devices",
                 "async_start",
@@ -572,6 +574,145 @@ class CloudMqttTransportTests(unittest.IsolatedAsyncioTestCase):
         diagnostics = transport.connection_diagnostics
         self.assertEqual(diagnostics["disconnect_count"], 1)
         self.assertEqual(diagnostics["reconnect_count"], 1)
+        await transport.async_stop()
+
+    async def _wait_for_state(self, transport, state, attempts=50):
+        for _attempt in range(attempts):
+            if transport.state is state:
+                return
+            await asyncio.sleep(0.01)
+
+    async def test_paho_reconnect_retries_failed_subscription(self):
+        # Regressionstest: Nach einer Netzstörung stellt Paho die Verbindung
+        # selbst wieder her. Scheitert dabei die Bestätigung des Abos, kamen
+        # Messwerte weiter an (Sitzung bleibt beim Broker erhalten), die
+        # Steuerung blieb aber dauerhaft "reconnecting" und verwarf jeden
+        # Befehl, bis Home Assistant neu startete.
+        transport = ZendureCloudMqttTransport(
+            self.data,
+            session_factory=self.factory,
+            reconnect_delays=(0.0,),
+        )
+        await transport.async_start()
+        session = self.sessions[0]
+        session.manages_reconnect = True
+        session.on_disconnect("network lost")
+        await asyncio.sleep(0)
+        self.assertEqual(transport.state, ConnectionState.RECONNECTING)
+
+        failures = {"left": 2}
+        original_subscribe = session.subscribe
+
+        def flaky_subscribe(topics):
+            if failures["left"] > 0:
+                failures["left"] -= 1
+                raise CloudMqttError("subscribe_timeout")
+            original_subscribe(topics)
+
+        session.subscribe = flaky_subscribe
+        with self.assertLogs(
+            "custom_components.battery_smartflow_ai.hardware.zendure.cloud_mqtt",
+            level="WARNING",
+        ):
+            session.on_connect(True, None)
+            await self._wait_for_state(transport, ConnectionState.CONNECTED)
+
+        self.assertEqual(failures["left"], 0)
+        self.assertEqual(len(self.sessions), 1)
+        self.assertEqual(transport.state, ConnectionState.CONNECTED)
+        await transport.async_stop()
+
+    async def test_paho_reconnect_during_pending_subscription_is_not_lost(self):
+        # Regressionstest: Kommt die neue Verbindung, während die vorige
+        # Abo-Bestätigung noch wartet, darf das Verbindungsereignis nicht
+        # verloren gehen, wenn die alte Bestätigung danach scheitert.
+        transport = ZendureCloudMqttTransport(
+            self.data,
+            session_factory=self.factory,
+            reconnect_delays=(0.0,),
+        )
+        await transport.async_start()
+        session = self.sessions[0]
+        session.manages_reconnect = True
+        release = threading.Event()
+        calls = {"count": 0}
+        original_subscribe = session.subscribe
+
+        def blocking_then_ok(topics):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                release.wait(2.0)
+            if calls["count"] <= 2:
+                # Auch der Ersatzweg über einzelne Gerätethemen scheitert.
+                raise CloudMqttError("subscribe_timeout")
+            original_subscribe(topics)
+
+        session.subscribe = blocking_then_ok
+        session.on_disconnect("network lost")
+        await asyncio.sleep(0)
+        session.on_connect(True, None)
+        await asyncio.sleep(0.02)
+        session.on_disconnect("network lost again")
+        await asyncio.sleep(0)
+        session.on_connect(True, None)
+        await asyncio.sleep(0)
+        with self.assertLogs(
+            "custom_components.battery_smartflow_ai.hardware.zendure.cloud_mqtt",
+            level="WARNING",
+        ):
+            release.set()
+            await self._wait_for_state(transport, ConnectionState.CONNECTED)
+
+        self.assertGreaterEqual(calls["count"], 3)
+        self.assertEqual(transport.state, ConnectionState.CONNECTED)
+        await transport.async_stop()
+
+    async def test_watchdog_completes_connection_when_paho_is_connected(self):
+        # Sicherheitsnetz: Meldet Paho eine bestehende Verbindung, während
+        # die Steuerung noch auf "reconnecting" steht, und läuft keine
+        # Bestätigung mehr, holt die Überwachung das Abo nach.
+        transport = ZendureCloudMqttTransport(
+            self.data,
+            session_factory=self.factory,
+            reconnect_delays=(0.0,),
+        )
+        await transport.async_start()
+        session = self.sessions[0]
+        session.manages_reconnect = True
+        session.is_connected = lambda: True
+        session.on_disconnect("network lost")
+        await asyncio.sleep(0)
+        self.assertEqual(transport.state, ConnectionState.RECONNECTING)
+
+        # Das Verbindungsereignis selbst geht verloren (kein on_connect).
+        started = await transport.async_ensure_connection(min_interval_seconds=0.0)
+        self.assertTrue(started)
+        await self._wait_for_state(transport, ConnectionState.CONNECTED)
+        self.assertEqual(transport.state, ConnectionState.CONNECTED)
+
+        # Verbunden: die Überwachung tut nichts mehr.
+        self.assertFalse(
+            await transport.async_ensure_connection(min_interval_seconds=0.0)
+        )
+        await transport.async_stop()
+
+    async def test_watchdog_waits_while_paho_is_still_disconnected(self):
+        transport = ZendureCloudMqttTransport(
+            self.data,
+            session_factory=self.factory,
+            reconnect_delays=(0.0,),
+        )
+        await transport.async_start()
+        session = self.sessions[0]
+        session.manages_reconnect = True
+        session.is_connected = lambda: False
+        session.on_disconnect("network lost")
+        await asyncio.sleep(0)
+
+        self.assertFalse(
+            await transport.async_ensure_connection(min_interval_seconds=0.0)
+        )
+        self.assertEqual(transport.state, ConnectionState.RECONNECTING)
         await transport.async_stop()
 
     async def test_credentials_do_not_appear_in_logs_or_representations(self):

@@ -198,6 +198,13 @@ class ZendureCloudMqttTransport:
         self._last_disconnect_category = "none"
         self._reconnect_task: asyncio.Task[None] | None = None
         self._connect_task: asyncio.Task[None] | None = None
+        # Fork: Merkt sich ein Verbindungsereignis, das während einer noch
+        # laufenden Abo-Bestätigung eintraf, und zählt Wiederholungen.
+        self._connect_rerun_requested = False
+        self._completion_attempt = 0
+        self._completion_retry_task: asyncio.Task[None] | None = None
+        self._last_completion_started_at: float | None = None
+        self._completion_recovery_count = 0
         self._session_number = 0
         self._request_message_id = 0
         self._last_message_at: datetime | None = None
@@ -403,6 +410,13 @@ class ZendureCloudMqttTransport:
                 await task
             except asyncio.CancelledError:
                 pass
+        retry_task, self._completion_retry_task = (
+            self._completion_retry_task, None
+        )
+        if retry_task is not None and retry_task is not asyncio.current_task():
+            retry_task.cancel()
+            await asyncio.gather(retry_task, return_exceptions=True)
+        self._connect_rerun_requested = False
         connect_task, self._connect_task = self._connect_task, None
         if connect_task is not None and connect_task is not asyncio.current_task():
             connect_task.cancel()
@@ -522,12 +536,120 @@ class ZendureCloudMqttTransport:
             return
         task = self._connect_task
         if task is not None and not task.done():
+            # Fork: Nicht verwerfen. Scheitert die laufende Bestätigung,
+            # startet sie für diese neue Verbindung noch einmal.
+            self._connect_rerun_requested = True
             return
+        self._start_completion()
+
+    def _start_completion(self) -> None:
+        """Start one broker subscription confirmation for the live session."""
+
+        self._connect_rerun_requested = False
+        self._last_completion_started_at = time.monotonic()
         self._connect_task = asyncio.create_task(self._complete_connection())
+
+    def _paho_owns_reconnect(self) -> bool:
+        return bool(getattr(self._session, "manages_reconnect", False))
+
+    def _schedule_completion_retry(self) -> None:
+        """Retry the subscription while Paho keeps the broker session open.
+
+        Fork: Ohne Wiederholung blieb der Transport nach einer gescheiterten
+        Abo-Bestätigung dauerhaft im Zustand "reconnecting". Messwerte kamen
+        über die beim Broker erhaltene Sitzung weiter an, Befehle wurden aber
+        bis zum Neustart verworfen.
+        """
+
+        if self._stopping or self._session is None:
+            return
+        retry = self._completion_retry_task
+        if retry is not None and not retry.done():
+            return
+        delay = self._reconnect_delays[
+            min(self._completion_attempt, len(self._reconnect_delays) - 1)
+        ]
+        self._completion_attempt += 1
+        session = self._session
+
+        async def retry_later() -> None:
+            await asyncio.sleep(delay)
+            if (
+                self._stopping
+                or session is not self._session
+                or self._state is ConnectionState.CONNECTED
+            ):
+                return
+            task = self._connect_task
+            if task is not None and not task.done():
+                self._connect_rerun_requested = True
+                return
+            self._start_completion()
+
+        self._completion_retry_task = asyncio.create_task(retry_later())
+
+    async def async_ensure_connection(
+        self, *, min_interval_seconds: float = 30.0
+    ) -> bool:
+        """Finish a broker reconnect whose confirmation was never completed.
+
+        Fork: Sicherheitsnetz für den Fall, dass Paho wieder verbunden ist,
+        das Verbindungsereignis aber nicht ankam oder keine Bestätigung mehr
+        läuft. Gibt True zurück, wenn eine Bestätigung neu gestartet wurde.
+        """
+
+        session = self._session
+        if (
+            self._stopping
+            or session is None
+            or self._state is not ConnectionState.RECONNECTING
+            or not self._paho_owns_reconnect()
+        ):
+            return False
+        is_connected = getattr(session, "is_connected", None)
+        try:
+            connected = bool(is_connected()) if callable(is_connected) else False
+        except Exception:
+            connected = False
+        if not connected:
+            return False
+        task = self._connect_task
+        if task is not None and not task.done():
+            return False
+        retry = self._completion_retry_task
+        if retry is not None and not retry.done():
+            return False
+        last = self._last_completion_started_at
+        if (
+            last is not None
+            and time.monotonic() - last < max(0.0, float(min_interval_seconds))
+        ):
+            return False
+        _LOGGER.warning(
+            "Zendure Cloud MQTT broker session is connected but control was "
+            "not ready; repeating the subscription confirmation"
+        )
+        self._completion_recovery_count += 1
+        self._start_completion()
+        return True
 
     async def _complete_connection(self) -> None:
         """Wait for broker SUBACKs before treating Cloud MQTT as ready."""
 
+        try:
+            await self._complete_connection_once()
+        finally:
+            if (
+                self._connect_rerun_requested
+                and not self._stopping
+                and self._session is not None
+                and self._state is not ConnectionState.CONNECTED
+                and self._connect_task is asyncio.current_task()
+            ):
+                # Fork: Während dieser Bestätigung kam eine neue Verbindung.
+                self._start_completion()
+
+    async def _complete_connection_once(self) -> None:
         session = self._session
         if self._stopping or session is None:
             return
@@ -561,11 +683,22 @@ class ZendureCloudMqttTransport:
             _LOGGER.warning(
                 "Zendure Cloud MQTT state request failed: %s", error.reason
             )
+            if (
+                self._state is ConnectionState.RECONNECTING
+                and self._paho_owns_reconnect()
+                and session is self._session
+            ):
+                # Fork: Nach dem ersten Start gibt es keinen Aufrufer, der
+                # den Fehler auswertet. Weiter versuchen statt hängen bleiben.
+                if not self._connect_rerun_requested:
+                    self._schedule_completion_retry()
+                return
             self._connect_failure = error.reason
             self._connected.set()
             return
         if self._stopping or session is not self._session:
             return
+        self._completion_attempt = 0
         self._state = ConnectionState.CONNECTED
         self._connected.set()
         if self._disconnect_count > self._reconnect_count:
@@ -1098,6 +1231,14 @@ class PahoReadOnlyMqttSession:
         self._connection_phase = "dns_or_tcp_connect"
         self._client.connect_async(self._host, self._port, keepalive=60)
         self._client.loop_start()
+
+    def is_connected(self) -> bool:
+        """Report Paho's own broker connection state (Fork)."""
+
+        try:
+            return bool(self._client.is_connected())
+        except Exception:
+            return False
 
     def subscribe(self, topics: tuple[str, ...]) -> None:
         if not topics:

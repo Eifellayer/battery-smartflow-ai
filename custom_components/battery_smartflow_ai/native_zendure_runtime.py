@@ -2063,6 +2063,13 @@ class NativeZendureRuntime:
                 await self._async_poll_zensdk(now_monotonic=loop.time())
                 if self._transport is not None:
                     await self._transport.async_refresh_quiet_devices()
+                    # Fork: Hängt die Cloud-Steuerung nach einer Netzstörung
+                    # trotz bestehender Broker-Verbindung, Abo nachholen.
+                    ensure = getattr(
+                        self._transport, "async_ensure_connection", None
+                    )
+                    if ensure is not None:
+                        await ensure()
                 self._refresh_snapshots()
                 await self._advance_local_handover()
                 self._notify()

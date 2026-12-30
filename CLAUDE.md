@@ -2,7 +2,7 @@
 
 - Sprache: Deutsch, auch in Commits, Versionshinweisen und Code-Kommentaren der Fork-Änderungen.
 - Öffentliche Texte (README, Versionshinweise, Commits, Code-Kommentare) bleiben allgemein: keine Personennamen, Uhrzeiten, Gerätenamen oder Orte der privaten Installation.
-- Commit-Nachrichten enthalten keine Zeile „Claude-Session:“ und keinen anderen Hinweis auf Chats oder Sitzungen. Die Zeile „Co-Authored-By:“ ist erlaubt.
+- Commit-Nachrichten enthalten keine Zeile „Claude-Session:“ und keinen anderen Hinweis auf Chats oder Sitzungen. Auch keine Zeile „Co-Authored-By:“ für KI-Werkzeuge.
 - Autor und Committer jedes Commits: Eifellayer mit der GitHub-Noreply-Adresse, nie eine private Mailadresse.
 - Keine Zugangsdaten, Tokens oder Passwörter im Repository.
 - Übernahmen aus dem Original (MIT-Lizenz) mit Commit-Kennung in den Versionshinweisen nennen.

@@ -438,6 +438,26 @@ def _to_float(v: Any, default: float | None = None) -> float | None:
         return default
 
 
+EMERGENCY_GROUP_CHARGE_REASONS = frozenset({
+    "emergency_latched_charge",
+    "cell_voltage_emergency_charge",
+})
+
+
+def _is_emergency_group_charge(
+    command: Any, target_commands: Mapping[str, Any]
+) -> bool:
+    """Fork: True, wenn der Gruppenbefehl eine Notladung ist."""
+
+    reasons = {str(getattr(command, "reason", "") or "")}
+    reasons.update(
+        str(getattr(item, "reason", "") or "") for item in target_commands.values()
+    )
+    return bool(reasons & EMERGENCY_GROUP_CHARGE_REASONS) and any(
+        getattr(item, "input_limit_w", 0) > 0 for item in target_commands.values()
+    )
+
+
 def _public_group_device_id(device_id: str) -> str:
     return "ZD_DEVICE_" + hashlib.sha256(
         f"bsfai:DEVICE:{device_id}".encode()
@@ -5866,6 +5886,14 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                     results: list[tuple[str, CommandExecutionResult]] = []
                     failed_member = None
+                    failed_ids: set[str] = set()
+                    # Fork: Bei einer Notladung bricht ein gescheitertes
+                    # Mitglied den Gruppenbefehl nicht ab. Die übrigen
+                    # Mitglieder bekommen ihren Befehl trotzdem, damit ein
+                    # erreichbarer leerer Akku geladen wird.
+                    emergency_group_charge = _is_emergency_group_charge(
+                        command, target_commands
+                    )
                     for device_id in ordered_ids:
                         member_result = await native_runtime.async_execute_device_command(
                             target_commands[device_id], device_id=device_id
@@ -5875,9 +5903,38 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             member_result.status is CommandExecutionStatus.SKIPPED
                             and member_result.reason != "native_setpoints_unchanged"
                         ):
-                            failed_member = (device_id, member_result)
-                            break
-                    if failed_member is not None:
+                            failed_ids.add(device_id)
+                            if failed_member is None:
+                                failed_member = (device_id, member_result)
+                            if not emergency_group_charge:
+                                break
+                    kept_charging = [
+                        device_id for device_id, _ in results
+                        if emergency_group_charge
+                        and device_id not in failed_ids
+                        and target_commands[device_id].input_limit_w > 0
+                    ]
+                    if failed_member is not None and kept_charging:
+                        failed_id, failed_result = failed_member
+                        # Nur die Mitglieder ohne laufende Notladung anhalten.
+                        await self._async_stop_group_members(
+                            native_runtime,
+                            [
+                                device_id for device_id in target_commands
+                                if device_id not in kept_charging
+                            ],
+                        )
+                        result = CommandExecutionResult(
+                            status=failed_result.status,
+                            reason=(
+                                "group_member_command_failed_emergency_kept:"
+                                f"{_public_group_device_id(failed_id)}:"
+                                f"{failed_result.reason}"
+                            ),
+                            error=failed_result.error,
+                        )
+                        self._persist["group_control_status"] = result.reason
+                    elif failed_member is not None:
                         failed_id, failed_result = failed_member
                         await self._async_stop_group_members(
                             native_runtime, list(target_commands)
