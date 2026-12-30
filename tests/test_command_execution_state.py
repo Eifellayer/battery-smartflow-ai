@@ -211,6 +211,57 @@ class CommandExecutionStateTests(unittest.TestCase):
         self.assertEqual(updates["last_set_output_w"], 0)
         self.assertNotIn("input_write_last_success_w", updates)
 
+    def test_skipped_output_keeps_existing_baseline(self) -> None:
+        # Übernahme aus dem Original (6c47e66c0): ein nur übersprungener Befehl
+        # innerhalb der Schreibtoleranz ersetzt nicht den zuletzt gesendeten Wert.
+        updates = confirmed_command_state_updates(
+            DeviceCommand(
+                "output",
+                output_limit_w=310.0,
+                should_write_output=True,
+            ),
+            CommandExecutionResult(
+                CommandExecutionStatus.SKIPPED,
+                "native_setpoints_unchanged",
+            ),
+            current_last_set_output_w=300,
+        )
+
+        self.assertEqual(updates, {})
+
+    def test_skipped_input_keeps_existing_baseline(self) -> None:
+        updates = confirmed_command_state_updates(
+            DeviceCommand(
+                "input",
+                input_limit_w=460.0,
+                should_write_input=True,
+            ),
+            CommandExecutionResult(
+                CommandExecutionStatus.SKIPPED,
+                "native_setpoints_unchanged",
+            ),
+            current_last_set_input_w=450,
+        )
+
+        self.assertEqual(updates, {})
+
+    def test_written_output_still_replaces_existing_baseline(self) -> None:
+        updates = confirmed_command_state_updates(
+            DeviceCommand(
+                "output",
+                output_limit_w=500.0,
+                should_write_output=True,
+            ),
+            CommandExecutionResult(
+                CommandExecutionStatus.APPLIED,
+                "applied",
+                output_written=True,
+            ),
+            current_last_set_output_w=300,
+        )
+
+        self.assertEqual(updates["last_set_output_w"], 500)
+
     def test_other_skipped_native_reason_is_never_adopted(self) -> None:
         self.assertEqual(
             confirmed_command_state_updates(

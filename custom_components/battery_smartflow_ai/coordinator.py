@@ -128,6 +128,7 @@ from .const import (
     AI_MODE_SUMMER,
     AI_MODE_MANUAL,
     normalize_ai_mode,
+    MANUAL_ACTIONS,
     MANUAL_STANDBY,
     # statuses
     STATUS_OK,
@@ -339,6 +340,8 @@ from .energy_scopes import (
     GRID_MODE_SPLIT as ENERGY_GRID_MODE_SPLIT,
     normalize_energy_scope_config,
 )
+
+from .economic_discharge_latch import EconomicDischargeLatch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1182,6 +1185,32 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if cached_limits:
             held["_member_limits_w"] = dict(cached_limits)
         return held, cached_power
+
+    def _latch_economic_discharge(
+        self,
+        now: datetime,
+        plan: dict[str, Any] | None,
+        power_w: float | None,
+    ) -> float | None:
+        """Eifellayer: kein Pendeln zwischen Halten und Preis-Entladung in einer Viertelstunde."""
+
+        latch = getattr(self, "_economic_discharge_latch", None)
+        if latch is None:
+            latch = self._economic_discharge_latch = EconomicDischargeLatch()
+        outcome = latch.apply(dt_util.as_local(now), power_w)
+        if outcome.started:
+            _LOGGER.debug(
+                "Preis-Entladung in dieser Planviertelstunde beendet, Halten bis %s "
+                "(Plan %.0f W, Entladefenster %s)",
+                outcome.released_at,
+                float(power_w or 0.0),
+                (plan or {}).get("discharge_kwh") if isinstance(plan, Mapping) else None,
+            )
+        if outcome.latched and isinstance(plan, dict) and outcome.released_at is not None:
+            plan["discharge_hold_until"] = outcome.released_at.isoformat()
+            if power_w is not None and outcome.power_w != power_w:
+                plan["discharge_hold_skipped_w"] = round(float(power_w))
+        return outcome.power_w
 
     def _winter_member_minimums(self) -> dict[str, float]:
         """Eifellayer: Wintergrenzen je Gruppenmitglied, leer außerhalb des Winterbetriebs."""
@@ -5355,6 +5384,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def set_manual_action(self, action: str) -> None:
         self.runtime_mode["manual_action"] = action
+
+    async def async_set_runtime_option(self, key: str, option: str) -> None:
+        """Auswahl speichern, bevor ein Neuladen der Optionen sie ersetzt."""
+        if key == "ai_mode":
+            self.set_ai_mode(option)
+        elif key == "manual_action" and option in MANUAL_ACTIONS:
+            self.set_manual_action(option)
+        else:
+            raise ValueError("invalid_runtime_option")
+        await self._save()
         
     def _store_command_execution_result(
         self,
@@ -5791,7 +5830,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
                     if waiting_for_handover:
                         self._persist.update(
-                            confirmed_command_state_updates(command, result)
+                            confirmed_command_state_updates(
+                                command,
+                                result,
+                                current_last_set_input_w=self._persist.get(
+                                    "last_set_input_w"
+                                ),
+                                current_last_set_output_w=self._persist.get(
+                                    "last_set_output_w"
+                                ),
+                            )
                         )
                         self._store_command_execution_result(result)
                         return result
@@ -5945,7 +5993,16 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             self._persist["output_write_last_success_w"] = total_output
                 if group_plan is None:
                     self._persist.update(
-                        confirmed_command_state_updates(command, result)
+                        confirmed_command_state_updates(
+                                command,
+                                result,
+                                current_last_set_input_w=self._persist.get(
+                                    "last_set_input_w"
+                                ),
+                                current_last_set_output_w=self._persist.get(
+                                    "last_set_output_w"
+                                ),
+                            )
                     )
             else:
                 # V6 commands may only use the native per-system adapter. A
@@ -9126,6 +9183,9 @@ class ZendureSmartFlowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 grid_charge_policy=grid_charge_policy,
             )
             economic_plan, ctx.economic_power_w = self._hold_economic_plan(
+                now, economic_plan, ctx.economic_power_w,
+            )
+            ctx.economic_power_w = self._latch_economic_discharge(
                 now, economic_plan, ctx.economic_power_w,
             )
             planned_member_limits = economic_plan.pop("_member_limits_w", None) if economic_plan else None
