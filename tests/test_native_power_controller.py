@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -347,6 +348,49 @@ class NativePowerControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.device_ready)
         self.assertFalse(result.hems_active)
         self.assertFalse(result.protection_active)
+
+    def test_maintenance_input_uses_control_data_age_for_grouped_reports(self):
+        # Hyper/Hub 2000 melden SoC und Online-Status gebündelt etwa jede
+        # Minute. Die Wartung darf ein solches Gerät zwischen zwei Meldungen
+        # nicht als veraltet oder nicht bereit werten.
+        minute_old = NOW - timedelta(seconds=60)
+        target = runtime()
+        device = target._inventory.devices[DEVICE]
+        target._inventory = DeviceInventory(devices=(replace(
+            device, model="Hyper 2000", profile_key="HYPER2000"
+        ),))
+        target._refresh_write_authority()
+        current = target._states[DEVICE]
+        current.soc_pct = MeasuredValue.available(80, observed_at=minute_old)
+        current.online = MeasuredValue.available(True, observed_at=minute_old)
+
+        result = target.full_charge_maintenance_input(now=NOW, enabled=True)
+
+        self.assertTrue(result.soc_fresh)
+        self.assertEqual(result.soc_pct, 80.0)
+        self.assertTrue(result.device_ready)
+
+        too_old = NOW - timedelta(seconds=181)
+        current.soc_pct = MeasuredValue.available(80, observed_at=too_old)
+        current.online = MeasuredValue.available(True, observed_at=too_old)
+
+        result = target.full_charge_maintenance_input(now=NOW, enabled=True)
+
+        self.assertFalse(result.soc_fresh)
+        self.assertFalse(result.device_ready)
+
+    def test_maintenance_input_keeps_strict_data_age_for_other_models(self):
+        minute_old = NOW - timedelta(seconds=60)
+        target = runtime()
+        target._refresh_write_authority()
+        target._states[DEVICE].soc_pct = MeasuredValue.available(
+            80, observed_at=minute_old
+        )
+
+        result = target.full_charge_maintenance_input(now=NOW, enabled=True)
+
+        self.assertFalse(result.soc_fresh)
+        self.assertIsNone(result.soc_pct)
 
     def test_maintenance_input_fails_closed_without_native_state(self):
         target = runtime()

@@ -482,6 +482,18 @@ class NativeZendureRuntime:
         online = state.online
         protection = state.protection_active
         hems = state.hems_active
+        # Eifellayer: Die Wartung bewertet das Datenalter wie der Steuerweg.
+        # Geräte mit gebündelten, seltenen Meldungen (Hyper/Hub 2000) melden
+        # SoC und Online-Status nur etwa jede Minute. Mit starren 30 Sekunden
+        # galt das Gerät jede zweite halbe Minute als nicht bereit, die
+        # Wartung brach ab und startete neu, der Entscheidungsgrund pendelte.
+        maximum_age = _native_state_maximum_age_seconds(device)
+
+        def fresh(measured: Any) -> bool:
+            return _fresh_at(
+                measured, now=now, maximum_age_seconds=maximum_age
+            )
+
         selected_transport = (
             self._effective_control_transport(device).transport
             if device is not None and eligible_for_control
@@ -491,11 +503,11 @@ class NativeZendureRuntime:
         return FullChargeMaintenanceInput(
             now=now,
             enabled=enabled,
-            soc_pct=float(soc.value) if _fresh_at(soc, now=now) else None,
-            soc_fresh=_fresh_at(soc, now=now),
+            soc_pct=float(soc.value) if fresh(soc) else None,
+            soc_fresh=fresh(soc),
             charge_power_w=(
                 float(charge_power.value)
-                if _fresh_at(charge_power, now=now)
+                if fresh(charge_power)
                 else None
             ),
             # Eifellayer: readiness follows the fused control state, as the
@@ -505,7 +517,7 @@ class NativeZendureRuntime:
             # never confirmed a single full charge.
             device_ready=bool(
                 eligible_for_control
-                and _fresh_at(online, now=now)
+                and fresh(online)
                 and online.value
                 and control_state not in {
                     DeviceControlState.HEMS_BLOCKED,
@@ -521,12 +533,14 @@ class NativeZendureRuntime:
             ),
             hems_active=bool(
                 control_state is DeviceControlState.HEMS_BLOCKED
-                or (_fresh_at(hems, now=now) and hems.value)
+                or (fresh(hems) and hems.value)
             ),
             protection_active=bool(
-                _fresh_at(protection, now=now) and protection.value
+                fresh(protection) and protection.value
             ),
-            pack_data_conflict=_maintenance_pack_conflict(state, now=now),
+            pack_data_conflict=_maintenance_pack_conflict(
+                state, now=now, maximum_age_seconds=maximum_age
+            ),
             pv_window_favorable=pv_window_favorable,
             price_window_favorable=price_window_favorable,
             strategic_charge_active=strategic_charge_active,
@@ -3056,20 +3070,30 @@ def _fresh_at(
     return 0 <= age <= maximum_age_seconds
 
 
-def _maintenance_pack_conflict(state: Any, *, now: datetime) -> bool:
+def _maintenance_pack_conflict(
+    state: Any,
+    *,
+    now: datetime,
+    maximum_age_seconds: float = 30.0,
+) -> bool:
     """Reject pack protection or a contradiction to a reported full system."""
 
+    def fresh(measured: Any) -> bool:
+        return _fresh_at(
+            measured, now=now, maximum_age_seconds=maximum_age_seconds
+        )
+
     main_soc = state.soc_pct
-    main_value = float(main_soc.value) if _fresh_at(main_soc, now=now) else None
+    main_value = float(main_soc.value) if fresh(main_soc) else None
     for pack in state.packs:
         protection = pack.protection_active
-        if _fresh_at(protection, now=now) and protection.value:
+        if fresh(protection) and protection.value:
             return True
         pack_soc = pack.soc_pct
         if (
             main_value is not None
             and main_value >= 100.0
-            and _fresh_at(pack_soc, now=now)
+            and fresh(pack_soc)
             and float(pack_soc.value) < 99.0
         ):
             return True
